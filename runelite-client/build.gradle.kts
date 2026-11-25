@@ -457,6 +457,7 @@ dependencies {
 }
 
 val shadowJar = tasks.register<Jar>("shadowJar") {
+    description = "ShadowJar"
     dependsOn(configurations.runtimeClasspath)
     manifest {
         attributes["Main-Class"] = "net.runelite.client.RuneLite"
@@ -564,6 +565,7 @@ tasks.jar {
 }
 
 val microbotReleaseJar = tasks.register<Copy>("microbotReleaseJar") {
+    description = "Microbot Release Jar"
     dependsOn(shadowJar)
     from(shadowJar.flatMap { it.archiveFile })
     into(layout.buildDirectory.dir("libs"))
@@ -580,6 +582,7 @@ val microbotPluginInternalName = "viruzosbot"
 val microbotPluginVersion = "1.0.0"
 
 val viruzosbotPluginJar = tasks.register<Jar>("viruzosbotPluginJar") {
+    description = "ViruzOsBot Plugin Jar"
     dependsOn(tasks.named("classes"))
 
     archiveFileName = "$microbotPluginInternalName.jar"

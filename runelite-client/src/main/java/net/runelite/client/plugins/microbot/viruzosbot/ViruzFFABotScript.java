@@ -62,6 +62,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -77,7 +78,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.21";
+	static final String VERSION = "1.0.22";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -215,6 +216,7 @@ public class ViruzFFABotScript extends Script
 	private final Timer arrowCheckTimer = new Timer(0L);
 	private boolean isAttacking = false;
 	private Set<String> attackSet = new HashSet<>();
+	private final Set<String> miaSuspendedTargets = ConcurrentHashMap.newKeySet();
 	private final Set<String> clanMembers = new HashSet<>();
 	private final Set<String> lureDragSet = new HashSet<>();
 	private long nextActionTime;
@@ -454,6 +456,7 @@ public class ViruzFFABotScript extends Script
 			log.info("Refusing to add clan member to nslist: {}", name);
 			return;
 		}
+		miaSuspendedTargets.remove(lowerName);
 		if (this.attackSet.contains(lowerName)) {
 			log.info("Name already in list: {}", name);
 			return;
@@ -534,6 +537,7 @@ public class ViruzFFABotScript extends Script
 		StringBuilder removedNames = new StringBuilder();
 		for (String name : namesToRemove) {
 			String lowerName = name.toLowerCase(Locale.ROOT).trim();
+			miaSuspendedTargets.remove(lowerName);
 			boolean removedFromNs = this.attackSet.remove(lowerName);
 			this.targets.remove(lowerName);
 			boolean removedFromAi = aiAssistant.removeProfile(lowerName);
@@ -565,6 +569,7 @@ public class ViruzFFABotScript extends Script
 		StringBuilder addedNames = new StringBuilder();
 		for (String name : namesToAdd) {
 			String lowerName = name.toLowerCase(Locale.ROOT).trim();
+			miaSuspendedTargets.remove(lowerName);
 			if (bluePhatNames.add(lowerName)) {
 				if (addedNames.length() > 0) addedNames.append(", ");
 				addedNames.append(name);
@@ -607,6 +612,7 @@ public class ViruzFFABotScript extends Script
 
 		if (bluePhatNames.contains(lowerName)) return;
 
+		miaSuspendedTargets.remove(lowerName);
 		bluePhatNames.add(lowerName);
 		saveBluePhatSet();
 
@@ -698,6 +704,7 @@ public class ViruzFFABotScript extends Script
 			for (java.util.Map.Entry<String, AIAssistant.PlayerProfile> e : profileSnapshot.entrySet()) {
 				if (e.getKey() == null || e.getValue() == null) continue;
 				String key = e.getKey().toLowerCase(Locale.ROOT).trim();
+				if (isMiaSuspended(key)) continue;
 				AIAssistant.PlayerProfile p = e.getValue();
 				java.util.Map<String, Object> entry = merged.computeIfAbsent(key, k -> new java.util.LinkedHashMap<>());
 				entry.put("name", key);
@@ -717,6 +724,7 @@ public class ViruzFFABotScript extends Script
 			for (java.util.Map.Entry<String, NonTargetTracker.LastSeenEntry> e : nonTargetTracker.getEntries().entrySet()) {
 				if (e.getKey() == null || e.getValue() == null) continue;
 				String key = e.getKey().toLowerCase(Locale.ROOT).trim();
+				if (isMiaSuspended(key)) continue;
 				NonTargetTracker.LastSeenEntry n = e.getValue();
 				java.util.Map<String, Object> entry = merged.computeIfAbsent(key, k -> new java.util.LinkedHashMap<>());
 				entry.put("name", n.getPlayerName() != null ? n.getPlayerName() : key);
@@ -736,6 +744,7 @@ public class ViruzFFABotScript extends Script
 			for (java.util.Map.Entry<String, Integer> e : playerStats.getTopBullied(1000)) {
 				if (e.getKey() == null) continue;
 				String key = e.getKey().toLowerCase(Locale.ROOT).trim();
+				if (isMiaSuspended(key)) continue;
 				java.util.Map<String, Object> entry = merged.computeIfAbsent(key, k -> new java.util.LinkedHashMap<>());
 				entry.put("name", key);
 				int attacks = e.getValue() != null ? e.getValue() : 0;
@@ -782,6 +791,7 @@ public class ViruzFFABotScript extends Script
 
 	private void startSession() {
 		Config.load();
+		miaSuspendedTargets.addAll(miaTracker.getAlertedTargetKeys());
 		applyConfig();
 		applyStartupLists();
 		this.timer2 = new Timer();
@@ -1040,12 +1050,12 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private void initializeAreaMap() {
-		this.areaMap.put("Portal", new WorldArea(3322, 4761, 14, 6, 0));
-		this.areaMap.put("Middle", new WorldArea(3326, 4768, 7, 17, 0));
-		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 5, 3, 0));
+		this.areaMap.put("Portal", new WorldArea(3319, 4760, 18, 8, 0));
+		this.areaMap.put("Middle", new WorldArea(3324, 4770, 12, 8, 0));
+		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 5, 2, 0));
 		this.areaMap.put("Lava single", new WorldArea(3313, 4797, 6, 3, 0));
 		this.areaMap.put("Pond single", new WorldArea(3343, 4797, 9, 3, 0));
-		this.areaMap.put("Hills", new WorldArea(3325, 4805, 10, 8, 0));
+		this.areaMap.put("Hills", new WorldArea(3325, 4805, 10, 12, 0));
 		this.areaMap.put("Pond", new WorldArea(3346, 4800, 7, 16, 0));
 		this.areaMap.put("Lava", new WorldArea(3313, 4800, 6, 16, 0));
 	}
@@ -1419,7 +1429,8 @@ public class ViruzFFABotScript extends Script
 						&& p.getWorldLocation() != null
 						&& p.getWorldLocation().distanceTo(localLoc) <= MAX_TARGET_DISTANCE
 						&& this.IN_FFA.contains(p.getWorldLocation())
-						&& this.targets.contains(p.getName().toLowerCase(Locale.ROOT)));
+						&& this.targets.contains(p.getName().toLowerCase(Locale.ROOT))
+						&& !isMiaSuspended(p.getName()));
 
 		if (target != null) {
 			this.ffaScanMisses = 0;
@@ -1434,7 +1445,8 @@ public class ViruzFFABotScript extends Script
 								&& localLoc != null
 								&& p.getWorldLocation() != null
 								&& p.getWorldLocation().distanceTo(localLoc) <= MAX_TARGET_DISTANCE
-								&& this.targets.contains(p.getName().toLowerCase(Locale.ROOT)));
+								&& this.targets.contains(p.getName().toLowerCase(Locale.ROOT))
+								&& !isMiaSuspended(p.getName()));
 
 				if (target != null) {
 					this.log("No FFA target after " + MAX_FAILS + " scans. Reporting outside FFA: " + target.getName());
@@ -1637,7 +1649,8 @@ public class ViruzFFABotScript extends Script
 				this.status = "Already engaged";
 				return;
 			}
-			if (this.attackSet.isEmpty()) {
+			Set<String> activeAttackTargets = getActiveAttackTargets();
+			if (activeAttackTargets.isEmpty()) {
 				this.status = "Attack list empty";
 				return;
 			}
@@ -1670,7 +1683,7 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 			if (target == null) {
-				Player best = aiAssistant.selectBestTarget(candidates, localPlayer, attackSet, localInMulti, fatigueFactor);
+				Player best = aiAssistant.selectBestTarget(candidates, localPlayer, activeAttackTargets, localInMulti, fatigueFactor);
 				if (best != null) {
 					target = new Rs2PlayerModel(best);
 				}
@@ -2124,7 +2137,7 @@ public class ViruzFFABotScript extends Script
 		final String targetName = target.getName();
 		if (targetName == null) return;
 		final String targetKey = targetName.toLowerCase(Locale.ROOT).trim();
-		if (targetKey.isEmpty() || !this.attackSet.contains(targetKey)) return;
+		if (targetKey.isEmpty() || !this.attackSet.contains(targetKey) || isMiaSuspended(targetKey)) return;
 
 		final boolean dragEast = ThreadLocalRandom.current().nextBoolean();
 		final WorldPoint dragPoint = dragEast ? DRAG_EAST : DRAG_WEST;
@@ -2353,6 +2366,7 @@ public class ViruzFFABotScript extends Script
 		}
 		boolean isDifferentPlayer = !playerName.equals(localName);
 		boolean isMatch = this.attackSet.contains(playerName);
+		boolean isNotMiaSuspended = !isMiaSuspended(playerName);
 		boolean isNotBluePhat = !this.bluePhatNames.contains(playerName);
 		boolean isNotClanMember = !this.clanMembers.contains(playerName);
 		boolean isNotLureBot = !isLureBot(playerName);
@@ -2368,6 +2382,7 @@ public class ViruzFFABotScript extends Script
 		boolean isWithinMaxDistance = distanceBetween(localPlayer, player) <= MAX_TARGET_DISTANCE;
 		return isMatch
 				&& isDifferentPlayer
+				&& isNotMiaSuspended
 				&& isNotBluePhat
 				&& isNotClanMember
 				&& isNotLureBot
@@ -3525,6 +3540,7 @@ public class ViruzFFABotScript extends Script
 			if (playerName == null) continue;
 			String name = playerName.toLowerCase(Locale.ROOT).trim();
 			if (name.equals(localName)) continue;
+			reinstateMiaTarget(playerName);
 			nonTargetTracker.record(p, location);
 			aiAssistant.trackPlayer(playerName, p.getCombatLevel());
 			if (this.attackSet.contains(name)) {
@@ -3554,7 +3570,30 @@ public class ViruzFFABotScript extends Script
 		return "Unknown";
 	}
 
+	private boolean isMiaSuspended(String playerName) {
+		return miaSuspendedTargets.contains(normalizeActorName(playerName));
+	}
+
+	private Set<String> getActiveAttackTargets() {
+		if (miaSuspendedTargets.isEmpty()) {
+			return attackSet;
+		}
+		Set<String> active = new HashSet<>(attackSet);
+		active.removeAll(miaSuspendedTargets);
+		return active;
+	}
+
+	private void reinstateMiaTarget(String playerName) {
+		String key = normalizeActorName(playerName);
+		if (key.isEmpty() || !miaSuspendedTargets.remove(key)) {
+			return;
+		}
+		this.log("MIA: " + playerName + " seen again, restored to active tracking");
+		this.saveTrackerInfo();
+	}
+
 	private void recordMiaEngagement(String playerName, Rs2PlayerModel target, Rs2PlayerModel localPlayer, long now) {
+		reinstateMiaTarget(playerName);
 		if (playerName == null || target == null || localPlayer == null) return;
 		String key = playerName.toLowerCase(Locale.ROOT).trim();
 		if (key.isEmpty() || !this.attackSet.contains(key)) return;
@@ -3563,8 +3602,6 @@ public class ViruzFFABotScript extends Script
 
 	private void checkMiaTargets(long now) {
 		miaTracker.prune(now, this.attackSet);
-		// MIA verification is a single periodic sweep of every tracked target, not a
-		// per-target scan. Wait for the randomized 25-35 minute window before running it.
 		if (!miaTracker.hasArmedTargets(now, this.attackSet)) {
 			return;
 		}
@@ -3587,8 +3624,16 @@ public class ViruzFFABotScript extends Script
 			} catch (Exception e) {
 				log.info("Failed to send MIA alert: {}", e.getMessage());
 			}
-			this.log("MIA: " + alert.getName() + " last seen " + lastSeen + " at " + alert.getLocation());
+			String key = normalizeActorName(alert.getName());
+			if (!key.isEmpty()) {
+				miaSuspendedTargets.add(key);
+			}
+			this.log("MIA: " + alert.getName() + " last seen " + lastSeen + " at " + alert.getLocation()
+					+ " - suspended from active tracking until seen again");
 			this.status = "MIA: " + alert.getName();
+		}
+		if (!alerts.isEmpty()) {
+			this.saveTrackerInfo();
 		}
 	}
 

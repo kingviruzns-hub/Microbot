@@ -23,6 +23,10 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+
 dependencyResolutionManagement {
     repositories {
         maven(uri("https://repo.runelite.net")) {
@@ -54,6 +58,16 @@ gradle.beforeProject {
     apply(plugin = "checkstyle")
     group = rootProps["project.build.group"] as String
     version = rootProps["project.build.version"] as String
+
+    // Build with JDK 17 (Temurin is preferred when installed; any JDK 17 is accepted).
+    // Source/bytecode compatibility stays at Java 11 via options.release below.
+    pluginManager.withPlugin("java") {
+        extensions.configure<JavaPluginExtension> {
+            toolchain {
+                languageVersion.set(JavaLanguageVersion.of(17))
+            }
+        }
+    }
 
     tasks.withType<JavaCompile> {
         options.encoding = "UTF-8"

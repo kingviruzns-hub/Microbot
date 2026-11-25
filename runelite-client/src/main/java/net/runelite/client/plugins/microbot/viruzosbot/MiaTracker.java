@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -128,6 +129,17 @@ public class MiaTracker {
             }
         }
         if (changed) save();
+    }
+
+    public Set<String> getAlertedTargetKeys() {
+        Set<String> keys = new HashSet<>();
+        for (Map.Entry<String, TrackedTarget> entry : targets.entrySet()) {
+            TrackedTarget target = entry.getValue();
+            if (target != null && target.alerted) {
+                keys.add(entry.getKey());
+            }
+        }
+        return keys;
     }
 
     public boolean hasArmedTargets(long now, Set<String> activeTargets) {

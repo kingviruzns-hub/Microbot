@@ -1,5 +1,9 @@
 package net.runelite.client.plugins.microbot.viruzosbot;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.ui.overlay.OverlayLayer;
 import net.runelite.client.ui.overlay.OverlayPanel;
@@ -17,12 +21,17 @@ import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import javax.imageio.ImageIO;
 
 public class ViruzFFABotHudOverlay extends OverlayPanel
 {
 	private static final Color ACCENT = new Color(255, 120, 0, 200);
 	private static final Color OVERLAY_TINT = new Color(0, 0, 0, 150);
+	private static final long STATS_REFRESH_MS = 2000L;
 
 	private final ViruzFFABotScript script;
 	private final ViruzFFABotConfig config;
@@ -32,6 +41,12 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 	private BufferedImage bgScaled;
 	private int bgW;
 	private int bgH;
+
+	private int aiProfileCount;
+	private int trackedTargetCount;
+	private long statsRefreshedAt;
+	private long aiDataModified;
+	private long trackerInfoModified;
 
 	@Inject
 	public ViruzFFABotHudOverlay(ViruzFFABotScript script, ViruzFFABotConfig config)
@@ -97,6 +112,111 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		return out;
 	}
 
+	private void refreshStats()
+	{
+		long now = System.currentTimeMillis();
+		if (statsRefreshedAt != 0L && now - statsRefreshedAt < STATS_REFRESH_MS)
+		{
+			return;
+		}
+		statsRefreshedAt = now;
+
+		Path aiPath = Paths.get(Config.getAiDataFilePath());
+		long aiModified = lastModified(aiPath);
+		if (aiModified != aiDataModified)
+		{
+			aiDataModified = aiModified;
+			aiProfileCount = countAiProfiles(aiPath);
+		}
+
+		Path trackerPath = Paths.get(Config.getTrackerInfoFilePath());
+		long trackerModified = lastModified(trackerPath);
+		if (trackerModified != trackerInfoModified)
+		{
+			trackerInfoModified = trackerModified;
+			trackedTargetCount = countTrackedTargets(trackerPath);
+		}
+	}
+
+	private static long lastModified(Path path)
+	{
+		try
+		{
+			return Files.exists(path) ? Files.getLastModifiedTime(path).toMillis() : 0L;
+		}
+		catch (Exception ignored)
+		{
+			return 0L;
+		}
+	}
+
+	private int countAiProfiles(Path path)
+	{
+		String json = readJson(path);
+		if (json == null)
+		{
+			return 0;
+		}
+		try
+		{
+			JsonObject model = new Gson().fromJson(json, JsonObject.class);
+			JsonElement profiles = model != null ? model.get("profiles") : null;
+			return profiles != null && profiles.isJsonObject() ? profiles.getAsJsonObject().size() : 0;
+		}
+		catch (Exception ignored)
+		{
+			return 0;
+		}
+	}
+
+	private int countTrackedTargets(Path path)
+	{
+		String json = readJson(path);
+		if (json == null)
+		{
+			return 0;
+		}
+		try
+		{
+			JsonArray entries = new Gson().fromJson(json, JsonArray.class);
+			if (entries == null)
+			{
+				return 0;
+			}
+			int count = 0;
+			for (JsonElement element : entries)
+			{
+				if (!element.isJsonObject())
+				{
+					continue;
+				}
+				JsonObject entry = element.getAsJsonObject();
+				JsonElement name = entry.get("name");
+				if (name != null && name.isJsonPrimitive() && !name.getAsString().trim().isEmpty())
+				{
+					count++;
+				}
+			}
+			return count;
+		}
+		catch (Exception ignored)
+		{
+			return 0;
+		}
+	}
+
+	private static String readJson(Path file)
+	{
+		try
+		{
+			return Files.exists(file) ? Files.readString(file, StandardCharsets.UTF_8) : null;
+		}
+		catch (Exception ignored)
+		{
+			return null;
+		}
+	}
+
 	@Override
 	public Dimension render(Graphics2D g)
 	{
@@ -108,6 +228,7 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		{
 			return null;
 		}
+		refreshStats();
 
 		try
 		{
@@ -144,6 +265,16 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 			panelComponent.getChildren().add(LineComponent.builder()
 					.left("Location")
 					.right(locationText)
+					.build());
+
+			panelComponent.getChildren().add(LineComponent.builder()
+					.left("AI Profiles")
+					.right(String.valueOf(aiProfileCount))
+					.build());
+
+			panelComponent.getChildren().add(LineComponent.builder()
+					.left("Active Tracked Targets")
+					.right(String.valueOf(trackedTargetCount))
 					.build());
 
 			BufferedImage img = background();
