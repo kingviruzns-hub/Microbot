@@ -97,7 +97,7 @@ public class SelfSufficientStartup {
 
     private static final int MIND_RUNE_TARGET = 6000;
 
-    private static final int ENDGAME_MIND_RUNE_TARGET = 10000;
+    private static final int ENDGAME_MIND_RUNE_TARGET = 6000;
 
     private static final int ENDGAME_COIN_BUFFER = 2000;
 
