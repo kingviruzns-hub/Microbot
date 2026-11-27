@@ -18,6 +18,7 @@ import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldArea;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ChatMessage;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.RuneLiteDebug;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
@@ -78,7 +79,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.23";
+	static final String VERSION = "1.0.24";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -236,6 +237,9 @@ public class ViruzFFABotScript extends Script
 	private final String filePath = Config.getNsListFilePath();
 	private static final String BLUE_PHAT_NAME = "Blue partyhat";
 	private static final String STAFF_OF_AIR = "Staff of air";
+	private static final int LOW_MIND_RUNE_THRESHOLD = 1000;
+	private static final int MAGIC_CASTING_STYLE = 4;
+	private static final int MAGIC_DEFENSIVE_CASTING_STYLE = 5;
 	private final Set<String> targets = new HashSet<>();
 	private final Set<String> bluePhatNames = new HashSet<>();
 	private final Map<String, WorldArea> areaMap = new HashMap<>();
@@ -2062,11 +2066,39 @@ public class ViruzFFABotScript extends Script
 		if (weapon == null || weapon.getName() == null || !weapon.getName().equalsIgnoreCase(STAFF_OF_AIR)) {
 			return;
 		}
+		if (!isUsingMagicAttackStyle()) {
+			return;
+		}
 		Rs2ItemModel mindRunes = Rs2Inventory.get("Mind rune", true);
 		int mindRuneCount = (mindRunes == null) ? 0 : mindRunes.getQuantity();
-		if (mindRuneCount < 1000) {
-			DiscordWebhook2.sendMessage("@Viruz, mind runes are running low");
+		if (mindRuneCount >= LOW_MIND_RUNE_THRESHOLD) {
+			return;
 		}
+		DiscordWebhook2.sendMessage("@Viruz, mind runes are running low (" + mindRuneCount + ")");
+		if (!isAtClanWars()) {
+			return;
+		}
+		this.status = "Restocking mind runes via self-sufficient startup";
+		this.log("Mind runes low at Clan Wars - home teleporting to Lumbridge to farm air talismans");
+		this.selfSufficientStartup.beginRuneRestock();
+		this.selfSufficientStartupDecided = true;
+		this.selfSufficientStartupDone = false;
+		this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
+	}
+
+	private boolean isUsingMagicAttackStyle() {
+		int style = Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE);
+		return style == MAGIC_CASTING_STYLE || style == MAGIC_DEFENSIVE_CASTING_STYLE;
+	}
+
+	private boolean isAtClanWars() {
+		if (this.selfSufficientStartup.isAtClanWarsArea()) {
+			return true;
+		}
+		WorldPoint tile = Rs2Player.getWorldLocation();
+		return tile != null && (this.AT_LOBBY.contains(tile)
+				|| this.SAFE_ZONE.contains(tile)
+				|| this.IN_FFA.contains(tile));
 	}
 
 	private void lureDragToSafe(Rs2PlayerModel target, Rs2PlayerModel localPlayer) {

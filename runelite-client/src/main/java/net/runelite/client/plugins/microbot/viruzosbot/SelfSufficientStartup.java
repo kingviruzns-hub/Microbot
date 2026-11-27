@@ -77,7 +77,6 @@ public class SelfSufficientStartup {
 
     private static final int[] GEAR_BUY_PRICE = new int[]{18000, 1500, 1000, 1000, 1000, 2500, 1000, 500, 3000};
 
-    /** Ranged kit from the self-sufficient startup reference, with the Chef's hat replaced by the Blue partyhat. */
     private static final String[] RANGED_GEAR_NAMES = new String[]{
             "Blue partyhat", "Shortbow", "Oak shortbow", "Willow shortbow", "Maple shortbow", "Maple longbow",
             "Leather body", "Studded body", "Leather chaps", "Studded chaps", "Leather vambraces", "Leather boots", "Amulet of power"
@@ -213,12 +212,15 @@ public class SelfSufficientStartup {
 
     private static final WorldPoint LUMBRIDGE = new WorldPoint(3222, 3218, 0);
 
-    /** Lumbridge cow pen: the ranged training spot. */
     private static final WorldPoint COW_CENTER = new WorldPoint(3199, 3291, 0);
     private static final WorldPoint COW_GATE = new WorldPoint(3197, 3282, 0);
     private static final WorldPoint COW_OUTSIDE = new WorldPoint(3196, 3282, 0);
 
     private static final String COW_NAME = "Cow";
+
+    private static final String HOME_TELEPORT_SPELL = "Lumbridge Home Teleport";
+    private static final int HOME_TELEPORT_MAX_TRIES = 3;
+
     private static final int RAPID_STYLE_CHILD = 10;   // combat widget 593
     private static final int LONGRANGE_STYLE_CHILD = 18;
     private static final int LONGRANGE_STYLE_VALUE = 3;
@@ -238,7 +240,6 @@ public class SelfSufficientStartup {
 
     private static final String LESSER_DEMON_NAME = "Lesser demon";
 
-    /** Training style picked by the user when the startup is triggered. */
     public enum TrainingStyle {
         MAGE, RANGED
     }
@@ -250,6 +251,8 @@ public class SelfSufficientStartup {
 
     private boolean restockFresh = false;
 
+    private boolean returnToClanWarsAfterRestock = false;
+
     private boolean bankChecked = false;
 
     public boolean restock = false;
@@ -259,7 +262,7 @@ public class SelfSufficientStartup {
     public boolean endgame = false;
 
     public enum Phase {
-        BANK_CHECK, BANK_ITEMS, GO_TO_DUKE, FARM_TALISMANS, BANK_NOTE_BATCH, WALK_TO_GE, SELL_TALISMANS, BUY_GEAR, BUY_RUNES, EQUIP_GEAR, TRAIN_TELEPORT, TRAIN_WALK, TRAIN, FINALIZE, TELEPORT_CLAN_WARS, WALK_TO_LOBBY, DONE
+        HOME_TELEPORT, BANK_CHECK, BANK_ITEMS, GO_TO_DUKE, FARM_TALISMANS, BANK_NOTE_BATCH, WALK_TO_GE, SELL_TALISMANS, BUY_GEAR, BUY_RUNES, EQUIP_GEAR, TRAIN_TELEPORT, TRAIN_WALK, TRAIN, FINALIZE, TELEPORT_CLAN_WARS, WALK_TO_LOBBY, DONE
     }
 
     public Phase phase = Phase.BANK_ITEMS;
@@ -362,12 +365,10 @@ public class SelfSufficientStartup {
         return ironArrows() > 0 || mithrilArrows() > 0;
     }
 
-    /** Supplies needed for the chosen training style. */
     private boolean hasTrainingSupplies() {
         return isRanged() ? hasAmmo() : mindRunes() > 0;
     }
 
-    /** The bow appropriate for the current Ranged level; one rule so the bows never swap back and forth. */
     private int wantBowId() {
         int ranged = rangedLvl();
         if (ranged >= MAPLE_LONGBOW_LEVEL) return 851;
@@ -394,6 +395,7 @@ public class SelfSufficientStartup {
         this.restock = false;
         this.farm = false;
         this.endgame = false;
+        this.returnToClanWarsAfterRestock = false;
         this.bankChecked = false;
         this.finalizeTries = 0;
         this.batchesThisRun = TALISMAN_BATCHES;
@@ -412,9 +414,32 @@ public class SelfSufficientStartup {
     }
 
     public void beginRestock() {
+        startRestockPhases(false, false);
+    }
+
+    public void beginRuneRestock() {
+        setTrainingStyle(TrainingStyle.MAGE);
         this.restock = true;
         this.farm = false;
-        this.endgame = false;
+        this.endgame = true;
+        this.returnToClanWarsAfterRestock = true;
+        this.restockFresh = true;
+        this.batchesThisRun = RESTOCK_BATCHES;
+        this.talismanBatch = 1;
+        this.gearIndex = 0;
+        this.bankChecked = true;
+        this.tpTries = 0;
+        this.lastTp = 0L;
+        resetMarketState();
+        this.phase = Phase.HOME_TELEPORT;
+        log.info("[SS] Mind rune restock - home teleporting to Lumbridge before farming air talismans");
+    }
+
+    private void startRestockPhases(boolean endgameRuneGrind, boolean returnToClanWars) {
+        this.restock = true;
+        this.farm = false;
+        this.endgame = endgameRuneGrind;
+        this.returnToClanWarsAfterRestock = returnToClanWars;
         this.restockFresh = true;
         this.batchesThisRun = RESTOCK_BATCHES;
         this.talismanBatch = 1;
@@ -663,6 +688,9 @@ public class SelfSufficientStartup {
         dismissOnboardingTipIfPresent();
         dismissBankTutorialIfPresent();
         switch (this.phase) {
+            case HOME_TELEPORT:
+                doHomeTeleport();
+                break;
             case BANK_CHECK:
                 doBankCheck();
                 break;
@@ -1167,7 +1195,6 @@ public class SelfSufficientStartup {
         long at = this.gearOfferAt.getOrDefault(name, 0L);
         int base = priceOf(name);
         int price = gearPrice(name);
-        // Blue partyhat trades in the 16k-20k range: retry in 500gp steps up to 20k instead of +1gp.
         boolean partyhat = name.equals("Blue partyhat");
         int maxPrice = partyhat ? Math.min(PARTYHAT_MAX_PRICE, Math.max(PARTYHAT_MIN_PRICE, base + PARTYHAT_MAX_PRICE - PARTYHAT_MIN_PRICE))
                 : base + GEAR_MAX_BUMP;
@@ -1270,7 +1297,6 @@ public class SelfSufficientStartup {
         log.info("[SS] BUY_RUNES complete ({} mind runes, {} coins left) - teleporting to Clan Wars", mindRunes(), coins());
     }
 
-    /** Ranged supplies: 500 Iron arrows first, then Mithril arrows with everything that is left. */
     private void doBuyArrows(long now) {
         if (ironArrows() < IRON_ARROW_TARGET
                 && buyAmmoStep(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_BUY_PRICE, IRON_ARROW_TARGET, now))
@@ -1378,7 +1404,6 @@ public class SelfSufficientStartup {
                 endgameRuneShortfall(), ENDGAME_MIND_RUNE_TARGET, coins(), this.phase);
     }
 
-    /** Ranged FFA needs no mind runes: hand over to the Clan Wars minigame teleport after training. */
     private void beginRangedEndgame() {
         this.endgame = false;
         this.restock = false;
@@ -1457,7 +1482,9 @@ public class SelfSufficientStartup {
             }
         }
         boolean wasRestock = this.restock;
+        boolean returnToClanWars = this.returnToClanWarsAfterRestock;
         this.restock = false;
+        this.returnToClanWarsAfterRestock = false;
         if (this.farm) {
             restartFarmCycle();
             return;
@@ -1476,6 +1503,13 @@ public class SelfSufficientStartup {
             else
                 log.info("[SS] EQUIP_GEAR complete - training next (Magic {}/{}, Defence {}/{})",
                         magicLvl(), MAGIC_TARGET, defenceLvl(), DEFENCE_TARGET);
+            return;
+        }
+        if (returnToClanWars) {
+            this.clanWarsTeleportTries = 0;
+            this.lobbyWalkTries = 0;
+            this.phase = Phase.TELEPORT_CLAN_WARS;
+            log.info("[SS] EQUIP_GEAR complete - mind runes restocked, teleporting back to Clan Wars");
             return;
         }
         this.phase = Phase.DONE;
@@ -1772,8 +1806,6 @@ public class SelfSufficientStartup {
         Global.sleepUntil(() -> (Rs2Player.getInteracting() != null), 1500);
     }
 
-    // ================= Ranged training: Lumbridge cow pen =================
-
     private void doRangedTrainTeleport() {
         WorldPoint p = Rs2Player.getWorldLocation();
         if (inCowField(p) || nearCowPen(p)) {
@@ -1813,7 +1845,6 @@ public class SelfSufficientStartup {
         }
     }
 
-    /** Walk into the cow pen; the gate at 3197,3282 is opened from the path side, once. */
     private void doCowWalk() {
         WorldPoint p = Rs2Player.getWorldLocation();
         if (p == null)
@@ -1903,7 +1934,6 @@ public class SelfSufficientStartup {
         Global.sleepUntil(() -> Rs2Player.getInteracting() != null, 1500);
     }
 
-    /** Only pick up arrows that we own - never another player's arrows. */
     private void lootOwnArrow() {
         int itemId = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0) ? MITHRIL_ARROW_ID : IRON_ARROW_ID;
         Rs2TileItemModel arrow = Microbot.getRs2TileItemCache().query()
@@ -1917,7 +1947,6 @@ public class SelfSufficientStartup {
             Global.sleepUntil(() -> qtyOf(itemId, itemId == MITHRIL_ARROW_ID ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME) > before, 1500);
     }
 
-    /** Longrange (varp 43 = 3) until Defence 20 to train defence safely, then Rapid for faster kills. */
     private void ensureRangedStyle() {
         int want = defenceLvl() < 20 ? LONGRANGE_STYLE_VALUE : RAPID_STYLE_VALUE;
         if (Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE) == want)
@@ -1947,6 +1976,38 @@ public class SelfSufficientStartup {
             Rs2Tab.switchTo(InterfaceTab.INVENTORY);
         } catch (Throwable t) {
             log.warn("[SS] TRAIN: attack style switch failed: {}", t.toString());
+        }
+    }
+
+    private void doHomeTeleport() {
+        if (nearLumbridge(Rs2Player.getWorldLocation())) {
+            startRestockPhases(true, true);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - this.lastTp < 14000L) {
+            Global.sleep(300, 500);
+            return;
+        }
+        if (this.tpTries >= HOME_TELEPORT_MAX_TRIES) {
+            log.warn("[SS] HOME_TELEPORT: {} failed {} times - aborting the mind rune restock", HOME_TELEPORT_SPELL, this.tpTries);
+            this.phase = Phase.DONE;
+            return;
+        }
+        this.lastTp = now;
+        this.tpTries++;
+        log.info("[SS] HOME_TELEPORT: casting {} (try {})", HOME_TELEPORT_SPELL, this.tpTries);
+        if (!Rs2Magic.quickCast(HOME_TELEPORT_SPELL)) {
+            log.warn("[SS] HOME_TELEPORT: could not cast {} (try {})", HOME_TELEPORT_SPELL, this.tpTries);
+            Global.sleep(800, 1200);
+            return;
+        }
+        boolean arrived = Global.sleepUntil(() -> nearLumbridge(Rs2Player.getWorldLocation()), 35000);
+        if (arrived) {
+            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+            startRestockPhases(true, true);
+        } else {
+            log.warn("[SS] HOME_TELEPORT: did not arrive in Lumbridge (try {})", this.tpTries);
         }
     }
 
@@ -1990,6 +2051,11 @@ public class SelfSufficientStartup {
 
     private boolean nearClanWars(WorldPoint p) {
         return (p != null && p.getY() < 4000 && p.distanceTo2D(CLAN_WARS_TILE) <= CLAN_WARS_ARRIVAL_DISTANCE);
+    }
+
+    public boolean isAtClanWarsArea() {
+        WorldPoint p = Rs2Player.getWorldLocation();
+        return nearClanWars(p) || nearLobby(p);
     }
 
     private boolean nearLobby(WorldPoint p) {
