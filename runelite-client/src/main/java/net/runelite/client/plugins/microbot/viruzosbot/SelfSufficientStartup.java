@@ -8,6 +8,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import lombok.Getter;
 import net.runelite.api.Actor;
 import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.GrandExchangeOfferState;
@@ -18,7 +20,9 @@ import net.runelite.api.NPC;
 import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldArea;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
@@ -73,6 +77,39 @@ public class SelfSufficientStartup {
 
     private static final int[] GEAR_BUY_PRICE = new int[]{18000, 1500, 1000, 1000, 1000, 2500, 1000, 500, 3000};
 
+    /** Ranged kit from the self-sufficient startup reference, with the Chef's hat replaced by the Blue partyhat. */
+    private static final String[] RANGED_GEAR_NAMES = new String[]{
+            "Blue partyhat", "Shortbow", "Oak shortbow", "Willow shortbow", "Maple shortbow", "Maple longbow",
+            "Leather body", "Studded body", "Leather chaps", "Studded chaps", "Leather vambraces", "Leather boots", "Amulet of power"
+    };
+
+    private static final int[] RANGED_GEAR_IDS = new int[]{
+            1042, 841, 843, 849, 853, 851, 1129, 1133, 1095, 1097, 1063, 1061, 1731
+    };
+
+    private static final int[] RANGED_GEAR_BUY_PRICE = new int[]{
+            18000, 1000, 200, 600, 1000, 1000, 500, 1000, 500, 1000, 500, 100, 3000
+    };
+
+    private static final int PARTYHAT_MIN_PRICE = 16000;
+    private static final int PARTYHAT_MAX_PRICE = 20000;
+    private static final int PARTYHAT_PRICE_STEP = 500;
+
+    private static final int IRON_ARROW_ID = 884;
+    private static final int MITHRIL_ARROW_ID = 888;
+    private static final String IRON_ARROW_NAME = "Iron arrow";
+    private static final String MITHRIL_ARROW_NAME = "Mithril arrow";
+    private static final int IRON_ARROW_TARGET = 500;
+    private static final int IRON_ARROW_BUY_PRICE = 5;
+    private static final int MITHRIL_ARROW_BUY_PRICE = 6;
+    private static final int AMMO_MAX_BUMP = 2;
+    private static final long AMMO_FILL_WAIT_MS = 20000L;
+    private static final int MITHRIL_ARROW_LEVEL = 20;
+    private static final int SHORTBOW_LEVEL = 1;
+    private static final int OAK_SHORTBOW_LEVEL = 5;
+    private static final int WILLOW_SHORTBOW_LEVEL = 20;
+    private static final int MAPLE_LONGBOW_LEVEL = 30;
+
     public static final int MELEE_SKILL_THRESHOLD = 40;
 
     private static final int[][] MELEE_GEAR_SLOT_IDS = new int[][]{
@@ -116,6 +153,8 @@ public class SelfSufficientStartup {
     private static final long GEAR_FILL_WAIT_MS = 20000L;
 
     private static final int MAGIC_TARGET = 40;
+
+    private static final int RANGED_TARGET = 40;
 
     private static final int DEFENCE_TARGET = 40;
 
@@ -166,7 +205,24 @@ public class SelfSufficientStartup {
             1042, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
     };
 
+    private static final int[] RANGED_KEEP_ITEM_IDS = new int[]{
+            IRON_ARROW_ID, MITHRIL_ARROW_ID,
+            1042, 1129, 1133, 1095, 1097, 1063, 1061, 1731,
+            841, 843, 849, 853, 851
+    };
+
     private static final WorldPoint LUMBRIDGE = new WorldPoint(3222, 3218, 0);
+
+    /** Lumbridge cow pen: the ranged training spot. */
+    private static final WorldPoint COW_CENTER = new WorldPoint(3199, 3291, 0);
+    private static final WorldPoint COW_GATE = new WorldPoint(3197, 3282, 0);
+    private static final WorldPoint COW_OUTSIDE = new WorldPoint(3196, 3282, 0);
+
+    private static final String COW_NAME = "Cow";
+    private static final int RAPID_STYLE_CHILD = 10;   // combat widget 593
+    private static final int LONGRANGE_STYLE_CHILD = 18;
+    private static final int LONGRANGE_STYLE_VALUE = 3;
+    private static final int RAPID_STYLE_VALUE = 1;
 
     private static final WorldPoint WIZARD_TOWER_BOTTOM = new WorldPoint(3105, 3160, 0);
 
@@ -181,6 +237,14 @@ public class SelfSufficientStartup {
     private static final int WIZARD_TOWER_MAX_Y = 3168;
 
     private static final String LESSER_DEMON_NAME = "Lesser demon";
+
+    /** Training style picked by the user when the startup is triggered. */
+    public enum TrainingStyle {
+        MAGE, RANGED
+    }
+
+    @Getter
+    private TrainingStyle trainingStyle = TrainingStyle.MAGE;
 
     private int batchesThisRun = 3;
 
@@ -220,6 +284,12 @@ public class SelfSufficientStartup {
 
     private final Map<Integer, Boolean> runeOfferPlaced = new HashMap<>();
 
+    private final Map<Integer, Integer> ammoPrice = new HashMap<>();
+
+    private final Map<Integer, Long> ammoOfferAt = new HashMap<>();
+
+    private final Map<Integer, Boolean> ammoOfferPlaced = new HashMap<>();
+
     private final Map<String, Integer> gearPriceOverride = new HashMap<>();
 
     private final Map<String, Long> gearOfferAt = new HashMap<>();
@@ -240,8 +310,32 @@ public class SelfSufficientStartup {
         return Rs2Inventory.itemQuantity("Coins");
     }
 
+    public void setTrainingStyle(TrainingStyle trainingStyle) {
+        this.trainingStyle = trainingStyle == null ? TrainingStyle.MAGE : trainingStyle;
+    }
+
+    private boolean isRanged() {
+        return trainingStyle == TrainingStyle.RANGED;
+    }
+
+    private String[] gearNames() {
+        return isRanged() ? RANGED_GEAR_NAMES : GEAR_NAMES;
+    }
+
+    private int[] gearIds() {
+        return isRanged() ? RANGED_GEAR_IDS : GEAR_IDS;
+    }
+
+    private int[] gearPrices() {
+        return isRanged() ? RANGED_GEAR_BUY_PRICE : GEAR_BUY_PRICE;
+    }
+
     private int magicLvl() {
         return Rs2Player.getRealSkillLevel(Skill.MAGIC);
+    }
+
+    private int rangedLvl() {
+        return Rs2Player.getRealSkillLevel(Skill.RANGED);
     }
 
     private int defenceLvl() {
@@ -256,8 +350,30 @@ public class SelfSufficientStartup {
         return qtyOf(WATER_RUNE_ID, WATER_RUNE_NAME);
     }
 
-    private boolean hasBattleRunes() {
-        return mindRunes() > 0;
+    private int ironArrows() {
+        return qtyOf(IRON_ARROW_ID, IRON_ARROW_NAME);
+    }
+
+    private int mithrilArrows() {
+        return qtyOf(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME);
+    }
+
+    private boolean hasAmmo() {
+        return ironArrows() > 0 || mithrilArrows() > 0;
+    }
+
+    /** Supplies needed for the chosen training style. */
+    private boolean hasTrainingSupplies() {
+        return isRanged() ? hasAmmo() : mindRunes() > 0;
+    }
+
+    /** The bow appropriate for the current Ranged level; one rule so the bows never swap back and forth. */
+    private int wantBowId() {
+        int ranged = rangedLvl();
+        if (ranged >= MAPLE_LONGBOW_LEVEL) return 851;
+        if (ranged >= WILLOW_SHORTBOW_LEVEL) return 849;
+        if (ranged >= OAK_SHORTBOW_LEVEL) return 843;
+        return 841;
     }
 
     private int qtyOf(int id, String name) {
@@ -287,6 +403,10 @@ public class SelfSufficientStartup {
         this.lobbyWalkTries = 0;
         this.lastTp = 0L;
         this.noRunesSince = 0L;
+        this.noAmmoSince = 0L;
+        this.lastGateAt = 0L;
+        this.lastCowStyleAt = 0L;
+        this.lastAutoCastAt = 0L;
         this.autoCastRejectLevel = -1;
         resetMarketState();
     }
@@ -337,6 +457,9 @@ public class SelfSufficientStartup {
         this.runePrice.clear();
         this.runeOfferAt.clear();
         this.runeOfferPlaced.clear();
+        this.ammoPrice.clear();
+        this.ammoOfferAt.clear();
+        this.ammoOfferPlaced.clear();
         this.gearPriceOverride.clear();
         this.gearOfferAt.clear();
         this.gearOfferPlaced.clear();
@@ -358,14 +481,14 @@ public class SelfSufficientStartup {
         int coins = coins();
         boolean allGearOwned = allGearOwnedOrEquipped();
         boolean allGearEquipped = allGearEquipped();
-        boolean battleRunes = hasBattleRunes();
+        boolean supplies = hasTrainingSupplies();
         if (!this.restock)
-            this.restock = (allGearOwned && !battleRunes);
+            this.restock = (allGearOwned && !supplies);
         this.batchesThisRun = this.restock ? RESTOCK_BATCHES : TALISMAN_BATCHES;
         boolean fresh = this.restockFresh;
         this.restockFresh = false;
-        log.info("[SS] talismans={} noted={} coins={} allGearOwned={} allGearEquipped={} battleRunes={} restock={}",
-                talismans, noted, coins, allGearOwned, allGearEquipped, battleRunes, this.restock);
+        log.info("[SS] style={} talismans={} noted={} coins={} allGearOwned={} allGearEquipped={} supplies={} restock={}",
+                this.trainingStyle, talismans, noted, coins, allGearOwned, allGearEquipped, supplies, this.restock);
         if (fresh) {
             if (noted > 0) {
                 this.phase = Phase.WALK_TO_GE;
@@ -378,7 +501,7 @@ public class SelfSufficientStartup {
             }
         } else if (allGearEquipped) {
             this.phase = (!this.restock && trainNeeded()) ? trainEntryPhase() : Phase.DONE;
-        } else if (allGearOwned && battleRunes) {
+        } else if (allGearOwned && supplies) {
             this.phase = Phase.EQUIP_GEAR;
         } else if (allGearOwned && coins >= 40) {
             this.phase = Phase.BUY_RUNES;
@@ -404,13 +527,15 @@ public class SelfSufficientStartup {
     }
 
     private List<String> kit() {
-        return new ArrayList<>(Arrays.asList(GEAR_NAMES));
+        return new ArrayList<>(Arrays.asList(gearNames()));
     }
 
     private int priceOf(String name) {
-        for (int i = 0; i < GEAR_NAMES.length; i++) {
-            if (GEAR_NAMES[i].equals(name))
-                return GEAR_BUY_PRICE[i];
+        String[] names = gearNames();
+        int[] prices = gearPrices();
+        for (int i = 0; i < names.length; i++) {
+            if (names[i].equals(name))
+                return prices[i];
         }
         return 1000;
     }
@@ -428,11 +553,29 @@ public class SelfSufficientStartup {
     }
 
     private boolean allGearEquipped() {
+        if (isRanged()) {
+            if (!Rs2Equipment.isWearing(wantBowId()))
+                return false;
+            for (String name : kit()) {
+                if (isBowName(name)) continue;
+                if (name.equals("Studded body") && defenceLvl() < 20) continue;
+                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
+                if (name.equals("Leather body") && defenceLvl() >= 20 && ownsOrWears("Studded body")) continue;
+                if (name.equals("Leather chaps") && rangedLvl() >= 20 && ownsOrWears("Studded chaps")) continue;
+                if (!Rs2Equipment.isWearing(name))
+                    return false;
+            }
+            return Rs2Equipment.isWearing(IRON_ARROW_ID) || Rs2Equipment.isWearing(MITHRIL_ARROW_ID);
+        }
         for (String name : kit()) {
             if (!Rs2Equipment.isWearing(name))
                 return false;
         }
         return true;
+    }
+
+    private boolean isBowName(String name) {
+        return name.contains("bow");
     }
 
     private int attackLvl() {
@@ -572,7 +715,7 @@ public class SelfSufficientStartup {
     }
 
     private void doBankCheck() {
-        log.info("[SS] BANK_CHECK: checking the bank for required gear and training runes");
+        log.info("[SS] BANK_CHECK: checking the bank for {} gear and training supplies", this.trainingStyle);
         if (!Rs2Bank.isOpen()) {
             Rs2Bank.walkToBankAndUseBank();
             if (!Global.sleepUntil(Rs2Bank::isOpen, 8000)) {
@@ -590,15 +733,17 @@ public class SelfSufficientStartup {
         }
         Rs2Bank.setWithdrawAsItem();
         Global.sleep(300, 500);
-        log.info("[SS] BANK_CHECK: banking junk (keeping gear, runes, coins and talismans)");
+        log.info("[SS] BANK_CHECK: banking junk (keeping gear, supplies, coins and talismans)");
         Rs2Bank.depositAllExcept(item -> isKeptItem(item.getId())
                 || item.getId() == AIR_TALISMAN_ID
                 || item.getId() == AIR_TALISMAN_NOTED);
         Global.sleep(400, 700);
 
-        for (int i = 0; i < GEAR_IDS.length; i++) {
-            int id = GEAR_IDS[i];
-            String name = GEAR_NAMES[i];
+        int[] ids = gearIds();
+        String[] names = gearNames();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            String name = names[i];
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id))
                 continue;
             if (Rs2Bank.count(id) <= 0)
@@ -610,13 +755,18 @@ public class SelfSufficientStartup {
                 log.warn("[SS] BANK_CHECK: {} did not arrive in the inventory", name);
         }
 
-        withdrawBankRunes(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
-        withdrawBankRunes(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
+        if (isRanged()) {
+            withdrawBankRunes(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
+            withdrawBankRunes(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, IRON_ARROW_TARGET);
+        } else {
+            withdrawBankRunes(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
+            withdrawBankRunes(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
+        }
 
         Rs2Bank.closeBank();
         Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
-        log.info("[SS] BANK_CHECK complete: gearOwned={} gearEquipped={} mind={} water={}",
-                allGearOwnedOrEquipped(), allGearEquipped(), mindRunes(), waterRunes());
+        log.info("[SS] BANK_CHECK complete: style={} gearOwned={} gearEquipped={} supplies={}",
+                this.trainingStyle, allGearOwnedOrEquipped(), allGearEquipped(), hasTrainingSupplies());
         detectAndSetPhase();
     }
 
@@ -996,7 +1146,7 @@ public class SelfSufficientStartup {
             return;
         }
         String name = kitNow.get(this.gearIndex);
-        int id = GEAR_IDS[this.gearIndex];
+        int id = gearIds()[this.gearIndex];
         if (this.gearGaveUp.contains(name)) {
             this.gearIndex++;
             return;
@@ -1017,14 +1167,20 @@ public class SelfSufficientStartup {
         long at = this.gearOfferAt.getOrDefault(name, 0L);
         int base = priceOf(name);
         int price = gearPrice(name);
+        // Blue partyhat trades in the 16k-20k range: retry in 500gp steps up to 20k instead of +1gp.
+        boolean partyhat = name.equals("Blue partyhat");
+        int maxPrice = partyhat ? Math.min(PARTYHAT_MAX_PRICE, Math.max(PARTYHAT_MIN_PRICE, base + PARTYHAT_MAX_PRICE - PARTYHAT_MIN_PRICE))
+                : base + GEAR_MAX_BUMP;
+        int priceStep = partyhat ? PARTYHAT_PRICE_STEP : 1;
         if (active) {
-            if (placed && now - at > GEAR_FILL_WAIT_MS && price < base + GEAR_MAX_BUMP) {
-                log.warn("[SS] BUY_GEAR: {} @ {} did not fill in {}s - cancelling, trying {}", name, price, GEAR_FILL_WAIT_MS / 1000, price + 1);
+            if (placed && now - at > GEAR_FILL_WAIT_MS && price < maxPrice) {
+                int nextPrice = Math.min(maxPrice, price + priceStep);
+                log.warn("[SS] BUY_GEAR: {} @ {} did not fill in {}s - cancelling, trying {}", name, price, GEAR_FILL_WAIT_MS / 1000, nextPrice);
                 Rs2GrandExchange.abortAllOffers(false);
                 Global.sleep(800, 1200);
                 Rs2GrandExchange.collectAllToInventory();
                 Global.sleep(500, 800);
-                this.gearPriceOverride.put(name, price + 1);
+                this.gearPriceOverride.put(name, nextPrice);
                 this.gearOfferPlaced.put(name, false);
                 return;
             }
@@ -1060,8 +1216,8 @@ public class SelfSufficientStartup {
         return (id == MIND_RUNE_ID) ? MIND_RUNE_BUY_PRICE : WATER_RUNE_BUY_PRICE;
     }
 
-    private int runePrice(int id) {
-        return this.runePrice.getOrDefault(id, runeBasePrice(id));
+    private int runePrice() {
+        return this.runePrice.getOrDefault(SelfSufficientStartup.MIND_RUNE_ID, runeBasePrice(SelfSufficientStartup.MIND_RUNE_ID));
     }
 
     private void doBuyRunes() {
@@ -1073,6 +1229,10 @@ public class SelfSufficientStartup {
         Rs2GrandExchange.collectAllToInventory();
         Global.sleep(300, 500);
         long now = System.currentTimeMillis();
+        if (isRanged()) {
+            doBuyArrows(now);
+            return;
+        }
         if (this.endgame) {
             doBuyEndgameRunes(now);
             return;
@@ -1097,7 +1257,7 @@ public class SelfSufficientStartup {
             }
             if (mindRunes() < ENDGAME_MIND_RUNE_TARGET) {
                 log.info("[SS] BUY_RUNES: {} mind runes still needed, only {} coins at {} each - farming more talismans",
-                        ENDGAME_MIND_RUNE_TARGET - mindRunes(), coins(), runePrice(MIND_RUNE_ID));
+                        ENDGAME_MIND_RUNE_TARGET - mindRunes(), coins(), runePrice());
                 restartEndgameFarmCycle();
                 return;
             }
@@ -1110,28 +1270,55 @@ public class SelfSufficientStartup {
         log.info("[SS] BUY_RUNES complete ({} mind runes, {} coins left) - teleporting to Clan Wars", mindRunes(), coins());
     }
 
+    /** Ranged supplies: 500 Iron arrows first, then Mithril arrows with everything that is left. */
+    private void doBuyArrows(long now) {
+        if (ironArrows() < IRON_ARROW_TARGET
+                && buyAmmoStep(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_BUY_PRICE, IRON_ARROW_TARGET, now))
+            return;
+        if (buyAmmoStep(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, MITHRIL_ARROW_BUY_PRICE, Integer.MAX_VALUE, now))
+            return;
+        Rs2GrandExchange.closeExchange();
+        Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
+        this.phase = Phase.EQUIP_GEAR;
+        log.info("[SS] BUY_AMMO complete (iron {}, mithril {}, coins left {}), moving to EQUIP_GEAR",
+                ironArrows(), mithrilArrows(), coins());
+    }
+
     private boolean buyRuneStep(int id, String name, int target, long now) {
+        return buySupplyStep(id, name, runeBasePrice(id), target, now, RUNE_MAX_BUMP, RUNE_FILL_WAIT_MS,
+                this.runePrice, this.runeOfferAt, this.runeOfferPlaced, "BUY_RUNES");
+    }
+
+    private boolean buyAmmoStep(int id, String name, int basePrice, int target, long now) {
+        return buySupplyStep(id, name, basePrice, target, now, AMMO_MAX_BUMP, AMMO_FILL_WAIT_MS,
+                this.ammoPrice, this.ammoOfferAt, this.ammoOfferPlaced, "BUY_AMMO");
+    }
+
+    private boolean buySupplyStep(int id, String name, int basePrice, int target, long now,
+                                  int maxBump, long fillWaitMs,
+                                  Map<Integer, Integer> priceMap, Map<Integer, Long> offerAtMap,
+                                  Map<Integer, Boolean> offerPlacedMap, String phaseLog) {
         int have = qtyOf(id, name);
         if (have >= target)
             return false;
         boolean active = geBuyActive(id);
-        boolean placed = this.runeOfferPlaced.getOrDefault(id, false);
-        long at = this.runeOfferAt.getOrDefault(id, 0L);
-        int base = runeBasePrice(id);
-        int price = runePrice(id);
+        boolean placed = offerPlacedMap.getOrDefault(id, false);
+        long at = offerAtMap.getOrDefault(id, 0L);
+        int price = priceMap.getOrDefault(id, basePrice);
         if (active) {
-            if (placed && now - at > RUNE_FILL_WAIT_MS && price < base + RUNE_MAX_BUMP) {
-                log.warn("[SS] BUY_RUNES: {} @ {} did not fill in {}s - cancelling, trying {}", name, price, RUNE_FILL_WAIT_MS / 1000, price + 1);
+            if (placed && now - at > fillWaitMs && price < basePrice + maxBump) {
+                log.warn("[SS] {}: {} @ {} did not fill in {}s - cancelling, trying {}", phaseLog, name, price,
+                        fillWaitMs / 1000, price + 1);
                 Rs2GrandExchange.abortAllOffers(false);
                 Global.sleep(800, 1200);
                 Rs2GrandExchange.collectAllToInventory();
                 Global.sleep(500, 800);
-                this.runePrice.put(id, price + 1);
-                this.runeOfferPlaced.put(id, false);
+                priceMap.put(id, price + 1);
+                offerPlacedMap.put(id, false);
                 return true;
             }
-            if (placed && now - at > RUNE_FILL_WAIT_MS * 3) {
-                log.warn("[SS] BUY_RUNES: {} never filled at {} - leaving the offer to finish", name, price);
+            if (placed && now - at > fillWaitMs * 3) {
+                log.warn("[SS] {}: {} never filled at {} - leaving the offer to finish", phaseLog, name, price);
                 return false;
             }
             Global.sleep(500, 800);
@@ -1141,17 +1328,17 @@ public class SelfSufficientStartup {
             Global.sleep(500, 800);
             return true;
         }
-        this.runeOfferPlaced.put(id, false);
+        offerPlacedMap.put(id, false);
         int coins = coins();
-        int qty = Math.min(target - have, coins / price);
+        int qty = (int) Math.min((long) target - have, coins / price);
         if (qty <= 0) {
-            log.warn("[SS] BUY_RUNES: not enough coins for {} (price {}, have {})", name, price, coins);
+            log.warn("[SS] {}: not enough coins for {} (price {}, have {})", phaseLog, name, price, coins);
             return false;
         }
-        log.info("[SS] BUY_RUNES: placing buy offer for {} {} @ {}", qty, name, price);
+        log.info("[SS] {}: placing buy offer for {} {} @ {}", phaseLog, qty, name, price);
         Rs2GrandExchange.buyItem(name, price, qty);
-        this.runeOfferPlaced.put(id, true);
-        this.runeOfferAt.put(id, now);
+        offerPlacedMap.put(id, true);
+        offerAtMap.put(id, now);
         Global.sleep(600, 900);
         return true;
     }
@@ -1164,7 +1351,7 @@ public class SelfSufficientStartup {
         int shortfall = endgameRuneShortfall();
         if (shortfall <= 0)
             return 0;
-        return shortfall * runePrice(MIND_RUNE_ID) + ENDGAME_COIN_BUFFER;
+        return shortfall * runePrice() + ENDGAME_COIN_BUFFER;
     }
 
     private void beginEndgameRunes() {
@@ -1191,6 +1378,18 @@ public class SelfSufficientStartup {
                 endgameRuneShortfall(), ENDGAME_MIND_RUNE_TARGET, coins(), this.phase);
     }
 
+    /** Ranged FFA needs no mind runes: hand over to the Clan Wars minigame teleport after training. */
+    private void beginRangedEndgame() {
+        this.endgame = false;
+        this.restock = false;
+        this.farm = false;
+        this.clanWarsTeleportTries = 0;
+        this.lobbyWalkTries = 0;
+        this.phase = Phase.TELEPORT_CLAN_WARS;
+        log.info("[SS] Ranged training complete (Ranged {}, Defence {}) - teleporting to Clan Wars",
+                rangedLvl(), defenceLvl());
+    }
+
     private void restartEndgameFarmCycle() {
         if (Rs2GrandExchange.isOpen()) {
             Rs2GrandExchange.abortAllOffers(false);
@@ -1212,17 +1411,50 @@ public class SelfSufficientStartup {
     }
 
     private void doEquipGear() {
-        if (!Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
-            Rs2Inventory.interact("Staff of air", "Wield");
-            Global.sleep(400, 700);
-            return;
-        }
-        for (String name : kit()) {
-            if (Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
-                continue;
-            Rs2Inventory.wear(name);
-            Global.sleep(400, 700);
-            return;
+        if (isRanged()) {
+            int bow = wantBowId();
+            if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+                Rs2Inventory.interact(bow, "Wield");
+                Global.sleep(400, 700);
+                return;
+            }
+            for (String name : kit()) {
+                if (isBowName(name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
+                    continue;
+                if (name.equals("Studded body") && defenceLvl() < 20) continue;
+                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
+                Rs2Inventory.wear(name);
+                Global.sleep(400, 700);
+                return;
+            }
+            String preferredAmmo = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0)
+                    ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
+            String backupAmmo = preferredAmmo.equals(IRON_ARROW_NAME) ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
+            if (!Rs2Equipment.isWearing(IRON_ARROW_ID) && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
+                if (Rs2Inventory.hasItem(preferredAmmo)) {
+                    Rs2Inventory.interact(preferredAmmo, "Wield");
+                    Global.sleep(400, 700);
+                    return;
+                }
+                if (Rs2Inventory.hasItem(backupAmmo)) {
+                    Rs2Inventory.interact(backupAmmo, "Wield");
+                    Global.sleep(400, 700);
+                    return;
+                }
+            }
+        } else {
+            if (!Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
+                Rs2Inventory.interact("Staff of air", "Wield");
+                Global.sleep(400, 700);
+                return;
+            }
+            for (String name : kit()) {
+                if (Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
+                    continue;
+                Rs2Inventory.wear(name);
+                Global.sleep(400, 700);
+                return;
+            }
         }
         boolean wasRestock = this.restock;
         this.restock = false;
@@ -1230,10 +1462,20 @@ public class SelfSufficientStartup {
             restartFarmCycle();
             return;
         }
+        if (isRanged() && !hasTrainingSupplies()) {
+            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking");
+            beginRestock();
+            return;
+        }
         if (!wasRestock && trainNeeded()) {
             this.tpTries = 0;
             this.phase = trainEntryPhase();
-            log.info("[SS] EQUIP_GEAR complete - training next (Magic {}/{}, Defence {}/{})", magicLvl(), MAGIC_TARGET, defenceLvl(), DEFENCE_TARGET);
+            if (isRanged())
+                log.info("[SS] EQUIP_GEAR complete - training next (Ranged {}/{}, Defence {}/{})",
+                        rangedLvl(), RANGED_TARGET, defenceLvl(), DEFENCE_TARGET);
+            else
+                log.info("[SS] EQUIP_GEAR complete - training next (Magic {}/{}, Defence {}/{})",
+                        magicLvl(), MAGIC_TARGET, defenceLvl(), DEFENCE_TARGET);
             return;
         }
         this.phase = Phase.DONE;
@@ -1258,17 +1500,33 @@ public class SelfSufficientStartup {
             Global.sleepUntil(() -> !Rs2Bank.isOpen(), 2000);
             return;
         }
-        if (!Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
+        if (!isRanged() && !Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
             Rs2Inventory.interact("Staff of air", "Wield");
             Global.sleep(500, 800);
             return;
+        }
+        if (isRanged()) {
+            int bow = wantBowId();
+            if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+                Rs2Inventory.interact(bow, "Wield");
+                Global.sleep(500, 800);
+                return;
+            }
+            if (!Rs2Equipment.isWearing(IRON_ARROW_ID) && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
+                String ammo = mithrilArrows() > 0 ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
+                if (Rs2Inventory.hasItem(ammo)) {
+                    Rs2Inventory.interact(ammo, "Wield");
+                    Global.sleep(500, 800);
+                    return;
+                }
+            }
         }
         Rs2Tab.switchTo(InterfaceTab.INVENTORY);
         int drop = nextDropId();
         if (drop == -1 || this.finalizeTries++ > 80) {
             this.finalizeTries = 0;
             this.phase = Phase.DONE;
-            log.info("[SS] FINALIZE complete - inventory keeps the gear and runes, staff worn: {}", Rs2Equipment.isWearing("Staff of air"));
+            log.info("[SS] FINALIZE complete ({}) - inventory keeps the gear and supplies", this.trainingStyle);
             return;
         }
         log.info("[SS] FINALIZE: dropping item {}", drop);
@@ -1299,6 +1557,12 @@ public class SelfSufficientStartup {
             if (keep == id)
                 return true;
         }
+        if (isRanged()) {
+            for (int keep : RANGED_KEEP_ITEM_IDS) {
+                if (keep == id)
+                    return true;
+            }
+        }
         return false;
     }
 
@@ -1307,6 +1571,12 @@ public class SelfSufficientStartup {
     private long lastTp = 0L;
 
     private long noRunesSince = 0L;
+
+    private long noAmmoSince = 0L;
+
+    private long lastGateAt = 0L;
+
+    private long lastCowStyleAt = 0L;
 
     private boolean nearLumbridge(WorldPoint p) {
         return (p != null && p.getPlane() <= 2 && p.getY() < 4000 && p.distanceTo2D(LUMBRIDGE) <= 45);
@@ -1322,6 +1592,8 @@ public class SelfSufficientStartup {
     }
 
     public boolean trainNeeded() {
+        if (isRanged())
+            return rangedLvl() < RANGED_TARGET || defenceLvl() < DEFENCE_TARGET;
         return magicLvl() < MAGIC_TARGET
                 || defenceLvl() < DEFENCE_TARGET
                 || totalLevel() <= TOTAL_LEVEL_TARGET;
@@ -1335,10 +1607,25 @@ public class SelfSufficientStartup {
 
     private Phase trainEntryPhase() {
         WorldPoint p = Rs2Player.getWorldLocation();
+        if (isRanged())
+            return inCowField(p) || nearCowPen(p) ? Phase.TRAIN_WALK : Phase.TRAIN_TELEPORT;
         return nearWizardTower(p) ? Phase.TRAIN_WALK : Phase.TRAIN_TELEPORT;
     }
 
+    private boolean inCowField(WorldPoint p) {
+        return p != null && p.getPlane() == 0 && p.getX() >= 3190 && p.getX() <= 3216
+                && p.getY() >= 3283 && p.getY() <= 3302;
+    }
+
+    private boolean nearCowPen(WorldPoint p) {
+        return p != null && p.getPlane() <= 2 && p.getY() < 4000 && p.distanceTo2D(COW_CENTER) <= 30;
+    }
+
     private void doTrainTeleport() {
+        if (isRanged()) {
+            doRangedTrainTeleport();
+            return;
+        }
         WorldPoint p = Rs2Player.getWorldLocation();
         if (nearLumbridge(p)) {
             this.phase = Phase.TRAIN_WALK;
@@ -1378,6 +1665,10 @@ public class SelfSufficientStartup {
     }
 
     private void doTrainWalk() {
+        if (isRanged()) {
+            doCowWalk();
+            return;
+        }
         WorldPoint p = Rs2Player.getWorldLocation();
         if (p == null)
             return;
@@ -1431,6 +1722,10 @@ public class SelfSufficientStartup {
             Global.sleep(300, 500);
             return;
         }
+        if (isRanged()) {
+            doRangedTrain();
+            return;
+        }
         if (!trainNeeded()) {
             log.info("[SS] TRAIN complete (Magic {}, Defence {}, Total {}) - starting the rune grind", magicLvl(), defenceLvl(), totalLevel());
             beginEndgameRunes();
@@ -1447,7 +1742,7 @@ public class SelfSufficientStartup {
             Global.sleep(700, 1000);
             return;
         }
-        if (!hasBattleRunes()) {
+        if (mindRunes() <= 0) {
             if (this.noRunesSince == 0L)
                 this.noRunesSince = System.currentTimeMillis();
             if (System.currentTimeMillis() - this.noRunesSince > 25000L) {
@@ -1475,6 +1770,184 @@ public class SelfSufficientStartup {
             return;
         }
         Global.sleepUntil(() -> (Rs2Player.getInteracting() != null), 1500);
+    }
+
+    // ================= Ranged training: Lumbridge cow pen =================
+
+    private void doRangedTrainTeleport() {
+        WorldPoint p = Rs2Player.getWorldLocation();
+        if (inCowField(p) || nearCowPen(p)) {
+            this.phase = Phase.TRAIN_WALK;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - this.lastTp < 14000L) {
+            Global.sleep(300, 500);
+            return;
+        }
+        if (this.tpTries >= 3) {
+            log.warn("[SS] TRAIN: home teleport did not work {} times - walking to the cow pen", this.tpTries);
+            Rs2Walker.walkTo(COW_OUTSIDE, 3);
+            this.phase = Phase.TRAIN_WALK;
+            return;
+        }
+        this.lastTp = now;
+        this.tpTries++;
+        log.info("[SS] TRAIN: Lumbridge Home Teleport (try {})", this.tpTries);
+        Rs2Tab.switchTo(InterfaceTab.MAGIC);
+        Global.sleepUntil(() -> Rs2Tab.getCurrentTab() == InterfaceTab.MAGIC, 2000);
+        Global.sleep(250, 400);
+        Widget w = Rs2Widget.getWidget(218, 6);
+        if (w == null) {
+            log.warn("[SS] TRAIN: home teleport widget (218.6) not found");
+            return;
+        }
+        Rs2Widget.clickWidget(w);
+        boolean arrived = Global.sleepUntil(() -> {
+            WorldPoint t = Rs2Player.getWorldLocation();
+            return nearCowPen(t) || nearLumbridge(t);
+        }, 35000);
+        if (arrived) {
+            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+            this.phase = Phase.TRAIN_WALK;
+        }
+    }
+
+    /** Walk into the cow pen; the gate at 3197,3282 is opened from the path side, once. */
+    private void doCowWalk() {
+        WorldPoint p = Rs2Player.getWorldLocation();
+        if (p == null)
+            return;
+        if (inCowField(p)) {
+            if (p.distanceTo(COW_CENTER) <= 9) {
+                this.phase = Phase.TRAIN;
+                log.info("[SS] TRAIN: at the Lumbridge cow pen");
+                return;
+            }
+            Rs2Walker.walkTo(COW_CENTER, 2);
+            return;
+        }
+        if (p.distanceTo(COW_GATE) <= 4) {
+            if (p.distanceTo(COW_GATE) > 2) {
+                Rs2Walker.walkTo(COW_OUTSIDE, 1);
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - this.lastGateAt > 3500L) {
+                this.lastGateAt = now;
+                if (Microbot.getRs2TileObjectCache().query().withName("Gate").interact("Open", 4)) {
+                    Global.sleep(1300, 1800);
+                    return;
+                }
+            }
+            Rs2Walker.walkTo(COW_CENTER, 2);
+            return;
+        }
+        Rs2Walker.walkTo(COW_OUTSIDE, 2);
+    }
+
+    private void doRangedTrain() {
+        if (!trainNeeded()) {
+            beginRangedEndgame();
+            return;
+        }
+        WorldPoint p = Rs2Player.getWorldLocation();
+        if (!inCowField(p)) {
+            this.phase = Phase.TRAIN_WALK;
+            return;
+        }
+        int bow = wantBowId();
+        if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+            log.info("[SS] TRAIN: Ranged {} - wielding bow {}", rangedLvl(), bow);
+            Rs2Inventory.interact(bow, "Wield");
+            Global.sleep(700, 1000);
+            return;
+        }
+        if (!Rs2Equipment.isWearing(IRON_ARROW_ID) && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
+            String preferred = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0)
+                    ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
+            String backup = preferred.equals(IRON_ARROW_NAME) ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
+            if (Rs2Inventory.hasItem(preferred) || Rs2Inventory.hasItem(backup)) {
+                Rs2Inventory.interact(Rs2Inventory.hasItem(preferred) ? preferred : backup, "Wield");
+                Global.sleep(500, 800);
+                return;
+            }
+        }
+        ensureRangedStyle();
+        Actor tgt = Rs2Player.getInteracting();
+        if (tgt instanceof NPC && !tgt.isDead()) {
+            Global.sleep(100, 170);
+            return;
+        }
+        lootOwnArrow();
+        if (!hasAmmo()) {
+            if (this.noAmmoSince == 0L)
+                this.noAmmoSince = System.currentTimeMillis();
+            if (System.currentTimeMillis() - this.noAmmoSince > 25000L) {
+                log.warn("[SS] TRAIN: out of arrows at the cow pen - leaving to restock");
+                beginRestock();
+            } else {
+                Global.sleep(300, 500);
+            }
+            return;
+        }
+        this.noAmmoSince = 0L;
+        Rs2NpcModel cow = Microbot.getRs2NpcCache().query()
+                .withName(COW_NAME)
+                .where(npc -> !npc.isDead())
+                .nearest(10);
+        if (cow == null || !cow.click("Attack")) {
+            Global.sleep(250, 450);
+            return;
+        }
+        Global.sleepUntil(() -> Rs2Player.getInteracting() != null, 1500);
+    }
+
+    /** Only pick up arrows that we own - never another player's arrows. */
+    private void lootOwnArrow() {
+        int itemId = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0) ? MITHRIL_ARROW_ID : IRON_ARROW_ID;
+        Rs2TileItemModel arrow = Microbot.getRs2TileItemCache().query()
+                .withId(itemId)
+                .where(Rs2TileItemModel::isOwned)
+                .nearest(6);
+        if (arrow == null)
+            return;
+        int before = qtyOf(itemId, itemId == MITHRIL_ARROW_ID ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME);
+        if (arrow.click("Take"))
+            Global.sleepUntil(() -> qtyOf(itemId, itemId == MITHRIL_ARROW_ID ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME) > before, 1500);
+    }
+
+    /** Longrange (varp 43 = 3) until Defence 20 to train defence safely, then Rapid for faster kills. */
+    private void ensureRangedStyle() {
+        int want = defenceLvl() < 20 ? LONGRANGE_STYLE_VALUE : RAPID_STYLE_VALUE;
+        if (Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE) == want)
+            return;
+        long now = System.currentTimeMillis();
+        if (now - this.lastCowStyleAt < 2500L)
+            return;
+        this.lastCowStyleAt = now;
+        int child = want == RAPID_STYLE_VALUE ? RAPID_STYLE_CHILD : LONGRANGE_STYLE_CHILD;
+        String style = want == RAPID_STYLE_VALUE ? "Rapid" : "Longrange";
+        log.info("[SS] TRAIN: Defence {} - attack style -> {}", defenceLvl(), style);
+        try {
+            Rectangle bounds = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+                Widget widget = Microbot.getClient().getWidget(InterfaceID.COMBAT_INTERFACE, child);
+                return widget == null ? null : widget.getBounds();
+            }).orElse(null);
+            NewMenuEntry entry = new NewMenuEntry(style, -1, (593 << 16) | child, MenuAction.CC_OP.getId(), 1, -1, "");
+            Microbot.doInvoke(entry, bounds != null ? bounds : new Rectangle(1, 1));
+            if (Global.sleepUntil(() -> Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE) == want, 800))
+                return;
+            Rs2Tab.switchTo(InterfaceTab.COMBAT);
+            Global.sleep(300, 500);
+            Widget widget = Rs2Widget.getWidget(593, child);
+            if (widget != null)
+                Rs2Widget.clickWidget(widget);
+            Global.sleepUntil(() -> Microbot.getVarbitPlayerValue(VarPlayerID.COM_MODE) == want, 1000);
+            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+        } catch (Throwable t) {
+            log.warn("[SS] TRAIN: attack style switch failed: {}", t.toString());
+        }
     }
 
     private void doTeleportClanWars() {
