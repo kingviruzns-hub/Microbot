@@ -41,6 +41,7 @@ import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 import net.runelite.client.plugins.microbot.util.walker.WalkerState;
 import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
+import net.runelite.client.plugins.microbot.viruzosbot.tutorialisland.TutorialIslandScript;
 
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -79,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.24";
+	static final String VERSION = "1.0.25";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -297,6 +298,7 @@ public class ViruzFFABotScript extends Script
 	final MiaTracker miaTracker = new MiaTracker();
 	final PlayerStats playerStats = new PlayerStats();
 	private final SelfSufficientStartup selfSufficientStartup = new SelfSufficientStartup();
+	private TutorialIslandScript tutorialIslandScript;
 	private boolean selfSufficientStartupDecided = false;
 	private boolean selfSufficientStartupDone = false;
 	private volatile boolean farmModeRequested = false;
@@ -657,6 +659,43 @@ public class ViruzFFABotScript extends Script
 	private long postCombatPauseUntilMs = 0L;
 	private long nextObstacleAvoidMs = 0L;
 
+	/**
+	 * Fresh accounts are handed to the vendored Tutorial Island script until varbit 281 reports
+	 * completion. No FFA or self-sufficient startup action is taken while the tutorial owns the loop.
+	 *
+	 * @return true while Tutorial Island still owns the current tick
+	 */
+	private boolean runTutorialIslandIfNeeded() {
+		if (Rs2Player.hasCompletedTutorialIsland()) {
+			if (tutorialIslandScript != null) {
+				tutorialIslandScript.shutdown();
+				tutorialIslandScript = null;
+				this.status = "Tutorial Island complete";
+				Microbot.status = this.status;
+				log.info("Tutorial Island complete - continuing startup");
+				sendDiscordEmbed("✅ Tutorial Island complete - starting FFA setup");
+			}
+			return false;
+		}
+		if (tutorialIslandScript == null) {
+			tutorialIslandScript = new TutorialIslandScript();
+			tutorialIslandScript.run();
+			log.info("Tutorial Island detected - completing it before FFA startup");
+			sendDiscordEmbed("🧭 Tutorial Island detected - completing it first");
+		}
+		this.status = "Tutorial Island: " + TutorialIslandScript.status;
+		Microbot.status = this.status;
+		return true;
+	}
+
+	private void stopTutorialIsland() {
+		if (tutorialIslandScript == null) {
+			return;
+		}
+		tutorialIslandScript.shutdown();
+		tutorialIslandScript = null;
+	}
+
 	@Override
 	public boolean run() {
 		sessionInitialized.set(false);
@@ -669,6 +708,9 @@ public class ViruzFFABotScript extends Script
 				}
 				if (!Microbot.isLoggedIn()) return;
 				if (!super.run()) return;
+				if (runTutorialIslandIfNeeded()) {
+					return;
+				}
 				applyStartupModeRequests();
 				if (!sessionAnnounced) {
 					sessionAnnounced = true;
@@ -696,6 +738,7 @@ public class ViruzFFABotScript extends Script
 
 	@Override
 	public void shutdown() {
+		stopTutorialIsland();
 		saveTrackerInfo();
 		sendDiscordEmbed("🛑 Stopped script");
 		super.shutdown();
