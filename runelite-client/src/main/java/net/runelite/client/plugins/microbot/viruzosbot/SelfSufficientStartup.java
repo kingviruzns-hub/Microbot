@@ -115,10 +115,12 @@ public class SelfSufficientStartup {
     private static final int MITHRIL_ARROW_BUY_PRICE = 6;
     private static final int AMMO_MAX_BUMP = 2;
     private static final long AMMO_FILL_WAIT_MS = 20000L;
-    private static final int MITHRIL_ARROW_LEVEL = 20;
     private static final int OAK_SHORTBOW_LEVEL = 5;
     private static final int WILLOW_SHORTBOW_LEVEL = 20;
     private static final int MAPLE_LONGBOW_LEVEL = 30;
+    private static final int WILLOW_SHORTBOW_ID = 849;
+    private static final int MAPLE_LONGBOW_ID = 851;
+    private static final int MAPLE_SHORTBOW_ID = 853;
 
     public static final int MELEE_SKILL_THRESHOLD = 40;
 
@@ -408,10 +410,42 @@ public class SelfSufficientStartup {
 
     private int wantBowId() {
         int ranged = rangedLvl();
-        if (ranged >= MAPLE_LONGBOW_LEVEL) return 851;
-        if (ranged >= WILLOW_SHORTBOW_LEVEL) return 849;
+        if (ranged >= MAPLE_LONGBOW_LEVEL) return MAPLE_LONGBOW_ID;
+        if (ranged >= WILLOW_SHORTBOW_LEVEL) return WILLOW_SHORTBOW_ID;
         if (ranged >= OAK_SHORTBOW_LEVEL) return 843;
         return 841;
+    }
+
+    private boolean hasWillowOrBetterBowEquipped() {
+        return Rs2Equipment.isWearing(WILLOW_SHORTBOW_ID)
+                || Rs2Equipment.isWearing(MAPLE_LONGBOW_ID)
+                || Rs2Equipment.isWearing(MAPLE_SHORTBOW_ID);
+    }
+
+    private String ammoToWield() {
+        if (hasWillowOrBetterBowEquipped() && Rs2Inventory.hasItem(MITHRIL_ARROW_NAME))
+            return MITHRIL_ARROW_NAME;
+        if (Rs2Inventory.hasItem(IRON_ARROW_NAME))
+            return IRON_ARROW_NAME;
+        return null;
+    }
+
+    private boolean equipAmmoIfNeeded() {
+        if (!hasWillowOrBetterBowEquipped() && Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
+            if (!Rs2Inventory.hasItem(IRON_ARROW_NAME))
+                return false;
+            Rs2Inventory.interact(IRON_ARROW_NAME, "Wield");
+            Global.sleep(400, 700);
+            return true;
+        }
+        if (Rs2Equipment.isWearing(IRON_ARROW_ID) || Rs2Equipment.isWearing(MITHRIL_ARROW_ID))
+            return false;
+        String ammo = ammoToWield();
+        if (ammo == null)
+            return false;
+        Rs2Inventory.interact(ammo, "Wield");
+        Global.sleep(400, 700);
+        return true;
     }
 
     private int qtyOf(int id, String name) {
@@ -638,7 +672,8 @@ public class SelfSufficientStartup {
                 if (!Rs2Equipment.isWearing(name))
                     return false;
             }
-            return Rs2Equipment.isWearing(IRON_ARROW_ID) || Rs2Equipment.isWearing(MITHRIL_ARROW_ID);
+            return Rs2Equipment.isWearing(IRON_ARROW_ID)
+                    || (hasWillowOrBetterBowEquipped() && Rs2Equipment.isWearing(MITHRIL_ARROW_ID));
         }
         for (String name : kit()) {
             if (!Rs2Equipment.isWearing(name))
@@ -1238,14 +1273,16 @@ public class SelfSufficientStartup {
             this.gearIndex++;
             return;
         }
-        if (!ownsOrWears(name)) {
+        boolean banked = Rs2Bank.hasItem(id);
+        if (!ownsOrWears(name) && !banked) {
             Rs2GrandExchange.collectAllToInventory();
             Global.sleepUntil(() -> ownsOrWears(name), 2500);
         }
-        if (ownsOrWears(name)) {
+        if (ownsOrWears(name) || banked) {
             this.gearIndex++;
             this.gearOfferPlaced.put(name, false);
-            log.info("[SS] BUY_GEAR: have {}, moving to next item ({} remaining)", name, kitNow.size() - this.gearIndex);
+            log.info("[SS] BUY_GEAR: already {} {}, moving to next item ({} remaining)",
+                    ownsOrWears(name) ? "own" : "banked", name, kitNow.size() - this.gearIndex);
             return;
         }
         long now = System.currentTimeMillis();
@@ -1504,25 +1541,14 @@ public class SelfSufficientStartup {
                     continue;
                 if (name.equals("Studded body") && defenceLvl() < 20) continue;
                 if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
+                if (name.equals("Leather body") && defenceLvl() >= 20 && ownsOrWears("Studded body")) continue;
+                if (name.equals("Leather chaps") && rangedLvl() >= 20 && ownsOrWears("Studded chaps")) continue;
                 Rs2Inventory.wear(name);
                 Global.sleep(400, 700);
                 return;
             }
-            String preferredAmmo = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0)
-                    ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
-            String backupAmmo = preferredAmmo.equals(IRON_ARROW_NAME) ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
-            if (!Rs2Equipment.isWearing(IRON_ARROW_ID) && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
-                if (Rs2Inventory.hasItem(preferredAmmo)) {
-                    Rs2Inventory.interact(preferredAmmo, "Wield");
-                    Global.sleep(400, 700);
-                    return;
-                }
-                if (Rs2Inventory.hasItem(backupAmmo)) {
-                    Rs2Inventory.interact(backupAmmo, "Wield");
-                    Global.sleep(400, 700);
-                    return;
-                }
-            }
+            if (equipAmmoIfNeeded())
+                return;
         } else {
             if (!Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
                 Rs2Inventory.interact("Staff of air", "Wield");
@@ -1604,14 +1630,8 @@ public class SelfSufficientStartup {
                 Global.sleep(500, 800);
                 return;
             }
-            if (!Rs2Equipment.isWearing(IRON_ARROW_ID) && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
-                String ammo = mithrilArrows() > 0 ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
-                if (Rs2Inventory.hasItem(ammo)) {
-                    Rs2Inventory.interact(ammo, "Wield");
-                    Global.sleep(500, 800);
-                    return;
-                }
-            }
+            if (equipAmmoIfNeeded())
+                return;
         }
         Rs2Tab.switchTo(InterfaceTab.INVENTORY);
         int drop = nextDropId();
@@ -1952,16 +1972,8 @@ public class SelfSufficientStartup {
             Global.sleep(700, 1000);
             return;
         }
-        if (!Rs2Equipment.isWearing(IRON_ARROW_ID) && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
-            String preferred = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0)
-                    ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
-            String backup = preferred.equals(IRON_ARROW_NAME) ? MITHRIL_ARROW_NAME : IRON_ARROW_NAME;
-            if (Rs2Inventory.hasItem(preferred) || Rs2Inventory.hasItem(backup)) {
-                Rs2Inventory.interact(Rs2Inventory.hasItem(preferred) ? preferred : backup, "Wield");
-                Global.sleep(500, 800);
-                return;
-            }
-        }
+        if (equipAmmoIfNeeded())
+            return;
         ensureRangedStyle();
         Actor tgt = Rs2Player.getInteracting();
         if (tgt instanceof NPC && !tgt.isDead()) {
@@ -1993,7 +2005,7 @@ public class SelfSufficientStartup {
     }
 
     private void lootOwnArrow() {
-        int itemId = (rangedLvl() >= MITHRIL_ARROW_LEVEL && mithrilArrows() > 0) ? MITHRIL_ARROW_ID : IRON_ARROW_ID;
+        int itemId = (hasWillowOrBetterBowEquipped() && mithrilArrows() > 0) ? MITHRIL_ARROW_ID : IRON_ARROW_ID;
         Rs2TileItemModel arrow = Microbot.getRs2TileItemCache().query()
                 .withId(itemId)
                 .where(Rs2TileItemModel::isOwned)
