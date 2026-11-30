@@ -56,6 +56,11 @@ public class TutorialIslandScript extends Script
     private static final int BRONZE_SWORD = 1277;
     private static final int TIN_ORE = 438;
     private static final int COPPER_ORE = 436;
+    private static final int BUCKET_OF_WATER_1929 = 1929;
+    private static final int POT_OF_FLOUR_1933 = 1933;
+    private static final int NEWBIE_POT_FLOUR_2516 = 2516;
+    private static final int BREAD_DOUGH_2307 = 2307;
+    private static final int BREAD_2309 = 2309;
     private static final int QUEST_SCROLL_INTERFACE = 153;
     private static final int QUEST_SCROLL_CLOSE = 16;
     private static final int NPC_TALK_REACH = 2;
@@ -1162,22 +1167,36 @@ public class TutorialIslandScript extends Script
         }
         else if (progress >= 150 && progress < 200)
         {
-            if (!Rs2Inventory.contains("Bread dough") && !Rs2Inventory.contains("Bread"))
+            if (Rs2Inventory.hasItem(BREAD_2309))
             {
-                Rs2Inventory.combine("Bucket of water", "Pot of flour");
-                sleepUntil(() -> Rs2Inventory.contains("Dough"), 2000);
+                if (Microbot.getRs2TileObjectCache().query().interact(ObjectID.NEWBIE_DOOR3, "Open"))
+                {
+                    Rs2Random.waitEx(2400, 100);
+                }
+                return;
             }
-            else if (Rs2Inventory.contains("Bread dough"))
+
+            if (Rs2Inventory.hasItem(BREAD_DOUGH_2307))
             {
-                Rs2Inventory.interact("Bread dough");
-                Microbot.getRs2TileObjectCache().query().interact(ObjectID.NEWBIERANGE, "Use");
-                sleepUntil(() -> Rs2Inventory.contains("Bread"));
+                if (Rs2Inventory.useItemOnObject(BREAD_DOUGH_2307, ObjectID.NEWBIERANGE)
+                        && !sleepUntil(() -> Rs2Inventory.hasItem(BREAD_2309), 5000))
+                {
+                    Rs2Inventory.deselect();
+                }
+                return;
             }
-            else if (Rs2Inventory.contains("Bread")
-                    && Microbot.getRs2TileObjectCache().query().interact(ObjectID.NEWBIE_DOOR3, "Open"))
+
+            if (Rs2Inventory.hasItem(BUCKET_OF_WATER_1929)
+                    && Rs2Inventory.hasItem(POT_OF_FLOUR_1933, NEWBIE_POT_FLOUR_2516))
             {
-                Rs2Random.waitEx(2400, 100);
+                if (Rs2Inventory.combine("Bucket of water", "Pot of flour"))
+                {
+                    sleepUntil(() -> Rs2Inventory.hasItem(BREAD_DOUGH_2307), 2000);
+                }
+                return;
             }
+
+            walkAndTalk(npc);
         }
     }
 

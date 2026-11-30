@@ -116,7 +116,6 @@ public class SelfSufficientStartup {
     private static final int AMMO_MAX_BUMP = 2;
     private static final long AMMO_FILL_WAIT_MS = 20000L;
     private static final int MITHRIL_ARROW_LEVEL = 20;
-    private static final int SHORTBOW_LEVEL = 1;
     private static final int OAK_SHORTBOW_LEVEL = 5;
     private static final int WILLOW_SHORTBOW_LEVEL = 20;
     private static final int MAPLE_LONGBOW_LEVEL = 30;
@@ -191,7 +190,9 @@ public class SelfSufficientStartup {
 
     private static final int DROPDOWN_BUTTON_COMPONENT_ID = 4980760; // 76.24
 
-    private static final int DROPDOWN_SELECTED_SPRITE_ID = 773;
+    private static final long MINIGAME_LIST_ACTION_COOLDOWN_MS = 1200L;
+
+    private static final long MINIGAME_LIST_WAIT_MS = 3000L;
 
     private static final int MINIGAME_LIST = 4980758; // 76.22
 
@@ -265,6 +266,8 @@ public class SelfSufficientStartup {
 
     private boolean returnToClanWarsAfterRestock = false;
 
+    private boolean resumeTrainingAfterRestock = false;
+
     private boolean bankChecked = false;
 
     public boolean restock = false;
@@ -290,6 +293,8 @@ public class SelfSufficientStartup {
     private int pickupRetryCount = 0;
 
     private int clanWarsTeleportTries = 0;
+
+    private long lastMinigameListActionAt = 0L;
 
     private int lobbyWalkTries = 0;
 
@@ -428,6 +433,7 @@ public class SelfSufficientStartup {
         this.farm = false;
         this.endgame = false;
         this.returnToClanWarsAfterRestock = false;
+        this.resumeTrainingAfterRestock = false;
         this.bankChecked = false;
         this.finalizeTries = 0;
         this.batchesThisRun = TALISMAN_BATCHES;
@@ -435,6 +441,7 @@ public class SelfSufficientStartup {
         this.tpTries = 0;
         this.clanWarsTeleportTries = 0;
         this.lobbyWalkTries = 0;
+        this.lastMinigameListActionAt = 0L;
         this.lastTp = 0L;
         this.noRunesSince = 0L;
         this.noAmmoSince = 0L;
@@ -446,6 +453,11 @@ public class SelfSufficientStartup {
     }
 
     public void beginRestock() {
+        beginRestock(false);
+    }
+
+    private void beginRestock(boolean resumeTraining) {
+        this.resumeTrainingAfterRestock = resumeTraining;
         startRestockPhases(false);
     }
 
@@ -455,6 +467,7 @@ public class SelfSufficientStartup {
         this.farm = false;
         this.endgame = true;
         this.returnToClanWarsAfterRestock = true;
+        this.resumeTrainingAfterRestock = false;
         this.restockFresh = true;
         this.batchesThisRun = RESTOCK_BATCHES;
         this.talismanBatch = 1;
@@ -471,6 +484,9 @@ public class SelfSufficientStartup {
         this.restock = true;
         this.farm = false;
         this.endgame = endgameRuneGrind;
+        if (endgameRuneGrind) {
+            this.resumeTrainingAfterRestock = false;
+        }
         this.returnToClanWarsAfterRestock = true;
         this.restockFresh = true;
         this.batchesThisRun = RESTOCK_BATCHES;
@@ -1523,18 +1539,20 @@ public class SelfSufficientStartup {
         }
         boolean wasRestock = this.restock;
         boolean returnToClanWars = this.returnToClanWarsAfterRestock;
+        boolean resumeTraining = this.resumeTrainingAfterRestock;
         this.restock = false;
         this.returnToClanWarsAfterRestock = false;
+        this.resumeTrainingAfterRestock = false;
         if (this.farm) {
             restartFarmCycle();
             return;
         }
         if (isRanged() && !hasTrainingSupplies()) {
-            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking");
-            beginRestock();
+            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking for training");
+            beginRestock(true);
             return;
         }
-        if (!wasRestock && trainNeeded()) {
+        if ((!wasRestock || resumeTraining) && trainNeeded()) {
             this.tpTries = 0;
             this.phase = trainEntryPhase();
             if (isRanged())
@@ -1545,11 +1563,11 @@ public class SelfSufficientStartup {
                         magicLvl(), MAGIC_TARGET, defenceLvl(), DEFENCE_TARGET);
             return;
         }
-        if (returnToClanWars) {
+        if (returnToClanWars && !resumeTraining) {
             this.clanWarsTeleportTries = 0;
             this.lobbyWalkTries = 0;
             this.phase = Phase.TELEPORT_CLAN_WARS;
-            log.info("[SS] EQUIP_GEAR complete - mind runes restocked, teleporting back to Clan Wars");
+            log.info("[SS] EQUIP_GEAR complete - restock finished, teleporting back to Clan Wars");
             return;
         }
         this.phase = Phase.DONE;
@@ -1666,11 +1684,11 @@ public class SelfSufficientStartup {
     }
 
     public boolean trainNeeded() {
+        if (totalLevel() <= TOTAL_LEVEL_TARGET)
+            return true;
         if (isRanged())
             return rangedLvl() < RANGED_TARGET || defenceLvl() < DEFENCE_TARGET;
-        return magicLvl() < MAGIC_TARGET
-                || defenceLvl() < DEFENCE_TARGET
-                || totalLevel() <= TOTAL_LEVEL_TARGET;
+        return magicLvl() < MAGIC_TARGET || defenceLvl() < DEFENCE_TARGET;
     }
 
     private int totalLevel() {
@@ -1820,8 +1838,8 @@ public class SelfSufficientStartup {
             if (this.noRunesSince == 0L)
                 this.noRunesSince = System.currentTimeMillis();
             if (System.currentTimeMillis() - this.noRunesSince > 25000L) {
-                log.warn("[SS] TRAIN: out of mind runes - leaving (restock will handle it)");
-                this.phase = Phase.DONE;
+                log.warn("[SS] TRAIN: out of mind runes - farming talismans to restock, then resuming training");
+                beginRestock(true);
                 return;
             }
             Global.sleep(300, 500);
@@ -1955,8 +1973,8 @@ public class SelfSufficientStartup {
             if (this.noAmmoSince == 0L)
                 this.noAmmoSince = System.currentTimeMillis();
             if (System.currentTimeMillis() - this.noAmmoSince > 25000L) {
-                log.warn("[SS] TRAIN: out of arrows at the cow pen - leaving to restock");
-                beginRestock();
+                log.warn("[SS] TRAIN: out of arrows at the cow pen - farming talismans to restock, then resuming training");
+                beginRestock(true);
             } else {
                 Global.sleep(300, 500);
             }
@@ -2121,43 +2139,52 @@ public class SelfSufficientStartup {
             Global.sleep(300, 500);
             return false;
         }
-        if (!Rs2Tab.switchTo(InterfaceTab.CHAT)) {
+        if (!Rs2Tab.switchTo(InterfaceTab.CHAT)
+                || !Global.sleepUntil(() -> Rs2Tab.getCurrentTab() == InterfaceTab.CHAT, 2000)) {
             log.warn("[SS] TELEPORT_CLAN_WARS: could not open the grouping/chat tab");
             return false;
         }
-        Global.sleepUntil(() -> Rs2Tab.getCurrentTab() == InterfaceTab.CHAT, 2000);
         Widget groupingBtn = Rs2Widget.getWidget(GROUPING_BUTTON_COMPONENT_ID);
         if (groupingBtn == null)
             return false;
         if (!Arrays.equals(groupingBtn.getOnOpListener(), GROUPING_SELECTED_OP)) {
             Rs2Widget.clickWidget(groupingBtn);
-            Global.sleepUntil(() -> {
+            if (!Global.sleepUntil(() -> {
                 Widget b = Rs2Widget.getWidget(GROUPING_BUTTON_COMPONENT_ID);
                 return b != null && Arrays.equals(b.getOnOpListener(), GROUPING_SELECTED_OP);
-            }, 2000);
-        }
-        Widget selectedWidget = Rs2Widget.getWidget(SELECTED_MINIGAME);
-        if (selectedWidget == null)
-            return false;
-        if (selectedWidget.getText() == null || !selectedWidget.getText().equalsIgnoreCase(CLAN_WARS_MINIGAME)) {
-            Widget dropdownBtn = Rs2Widget.getWidget(DROPDOWN_BUTTON_COMPONENT_ID);
-            if (dropdownBtn == null)
+            }, 2000)) {
+                log.warn("[SS] TELEPORT_CLAN_WARS: grouping tab did not activate");
                 return false;
-            if (dropdownBtn.getSpriteId() != DROPDOWN_SELECTED_SPRITE_ID) {
+            }
+        }
+        if (!clanWarsSelected()) {
+            if (!minigameDropdownOpen()) {
+                if (canActOnMinigameList())
+                    return false;
+                Widget dropdownBtn = Rs2Widget.getWidget(DROPDOWN_BUTTON_COMPONENT_ID);
+                if (dropdownBtn == null)
+                    return false;
                 Rs2Widget.clickWidget(dropdownBtn);
-                Global.sleepUntil(() -> {
-                    Widget open = Rs2Widget.getWidget(DROPDOWN_BUTTON_COMPONENT_ID);
-                    return Rs2Widget.findWidget(DROPDOWN_SELECTED_SPRITE_ID, open == null ? List.of() : List.of(open)) != null;
-                }, 2000);
+                if (!Global.sleepUntil(this::minigameDropdownOpen, 2000)) {
+                    log.warn("[SS] TELEPORT_CLAN_WARS: minigame dropdown did not open");
+                    return false;
+                }
+            }
+            if (!Global.sleepUntil(this::clanWarsListEntryVisible, (int) MINIGAME_LIST_WAIT_MS)) {
+                log.warn("[SS] TELEPORT_CLAN_WARS: '{}' did not appear in the minigame list", CLAN_WARS_MINIGAME);
+                return false;
             }
             Widget list = Rs2Widget.getWidget(MINIGAME_LIST);
-            if (list == null || list.getDynamicChildren() == null)
-                return false;
-            Widget destinationWidget = Rs2Widget.findWidget(CLAN_WARS_MINIGAME, Arrays.asList(list.getDynamicChildren()));
+            Widget destinationWidget = Rs2Widget.findWidget(CLAN_WARS_MINIGAME,
+                    Arrays.asList(list == null || list.getDynamicChildren() == null
+                            ? new Widget[0] : list.getDynamicChildren()));
             if (destinationWidget == null) {
                 log.warn("[SS] TELEPORT_CLAN_WARS: '{}' not found in the minigame list", CLAN_WARS_MINIGAME);
                 return false;
             }
+            if (canActOnMinigameList())
+                return false;
+            assert list != null;
             NewMenuEntry entry = new NewMenuEntry()
                     .option("Select")
                     .target("")
@@ -2167,12 +2194,10 @@ public class SelfSufficientStartup {
                     .param1(list.getId())
                     .forceLeftClick(false);
             Microbot.doInvoke(entry, new Rectangle(1, 1));
-            boolean selected = Global.sleepUntil(() -> {
-                Widget w = Rs2Widget.getWidget(SELECTED_MINIGAME);
-                return w != null && w.getText() != null && w.getText().equalsIgnoreCase(CLAN_WARS_MINIGAME);
-            }, 2000);
-            if (!selected)
+            if (!Global.sleepUntil(this::clanWarsSelected, 2000)) {
+                log.warn("[SS] TELEPORT_CLAN_WARS: '{}' was not selected", CLAN_WARS_MINIGAME);
                 return false;
+            }
         }
         Widget teleportBtn = Rs2Widget.getWidget(MINIGAME_TELEPORT_BUTTON);
         if (teleportBtn == null)
@@ -2182,6 +2207,34 @@ public class SelfSufficientStartup {
         Global.sleepUntil(() -> !Rs2Player.isAnimating() && !hasMinigameTeleportGraphic(), 20000);
         Rs2Tab.switchTo(InterfaceTab.INVENTORY);
         return nearClanWars(Rs2Player.getWorldLocation());
+    }
+
+    private boolean canActOnMinigameList() {
+        long now = System.currentTimeMillis();
+        if (now - this.lastMinigameListActionAt < MINIGAME_LIST_ACTION_COOLDOWN_MS)
+            return true;
+        this.lastMinigameListActionAt = now;
+        return false;
+    }
+
+    private boolean clanWarsSelected() {
+        Widget selected = Rs2Widget.getWidget(SELECTED_MINIGAME);
+        return selected != null && CLAN_WARS_MINIGAME.equalsIgnoreCase(selected.getText());
+    }
+
+    private boolean minigameDropdownOpen() {
+        if (!Rs2Widget.isWidgetVisible(MINIGAME_LIST))
+            return false;
+        Widget list = Rs2Widget.getWidget(MINIGAME_LIST);
+        Widget[] children = list == null ? null : list.getDynamicChildren();
+        return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden());
+    }
+
+    private boolean clanWarsListEntryVisible() {
+        Widget list = Rs2Widget.getWidget(MINIGAME_LIST);
+        Widget[] children = list == null ? null : list.getDynamicChildren();
+        return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden()
+                && CLAN_WARS_MINIGAME.equalsIgnoreCase(child.getText()));
     }
 
     private boolean hasMinigameTeleportGraphic() {
