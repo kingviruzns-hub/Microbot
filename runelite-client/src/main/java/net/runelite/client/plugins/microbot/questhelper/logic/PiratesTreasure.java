@@ -9,12 +9,9 @@ import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.questhelper.QuestHelperPlugin;
 import net.runelite.client.plugins.microbot.questhelper.steps.QuestStep;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
-import net.runelite.client.plugins.microbot.util.grounditem.Rs2GroundItem;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.keyboard.Rs2Keyboard;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
-import net.runelite.client.plugins.microbot.util.npc.Rs2Npc;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.tabs.Rs2Tab;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
@@ -70,8 +67,9 @@ public class PiratesTreasure extends BaseQuest {
 
                 /* walkTo(3027, 3222, 0);
 
-                if (Rs2Npc.getNpc("Seaman Lorris") != null) {
-                    Rs2Npc.interact("Seaman Lorris", "Talk-to");
+                var lorris = Microbot.getRs2NpcCache().query().withName("Seaman Lorris").nearest();
+                if (lorris != null) {
+                    lorris.click("Talk-to");
                     sleepUntil(Rs2Dialogue::isInDialogue);
                     if (Rs2Dialogue.isInDialogue()) {
                         Rs2Dialogue.clickContinue();
@@ -98,12 +96,14 @@ public class PiratesTreasure extends BaseQuest {
             if (questStep.getText().contains("Talk to Luthas and tell him you finished filling the crate.")) {
                 Rs2Walker.walkTo(2942, 3150, 0);
                 sleep(2000);
-                Rs2GameObject.interact(2072, "Search", 10);
+                var crate = Microbot.getRs2TileObjectCache().query().withId(2072).nearest(10);
+                if (crate != null) crate.click("Search");
                 sleep(6000);
                 if (!mQuestPlugin.fullCrate) {
                     collectBananas();
                 } else {
-                    Rs2Npc.interact("Luthas", "Talk-to");
+                    var luthas = Microbot.getRs2NpcCache().query().withName("Luthas").nearest();
+                    if (luthas != null) luthas.click("Talk-to");
                     sleepUntil(Rs2Dialogue::isInDialogue);
                     Rs2Dialogue.clickContinue();
                     sleep(2000);
@@ -126,7 +126,8 @@ public class PiratesTreasure extends BaseQuest {
                     sleep(1200);
                     Rs2Walker.walkTo(2982, 3369, 0);
                     sleep(1200);
-                    Rs2GroundItem.loot(SPADE);
+                    var spade = Microbot.getRs2TileItemCache().query().withId(SPADE).nearest();
+                    if (spade != null) spade.pickup();
                     sleep(1200);
                 }
 
@@ -155,7 +156,8 @@ public class PiratesTreasure extends BaseQuest {
         if (Rs2Inventory.count(BANANA) >= 10) {
             Rs2Walker.walkTo(2942, 3150, 0);
             sleep(2000);
-            Rs2GameObject.interact(2072, "Fill", 10);
+            var crate = Microbot.getRs2TileObjectCache().query().withId(2072).nearest(10);
+            if (crate != null) crate.click("Fill");
             sleep(2000);
         }
     }
@@ -170,7 +172,8 @@ public class PiratesTreasure extends BaseQuest {
 
     private static void pickBananaTree() {
         for (int i = 0; i < 4; i++) { // 4 picks total
-            Rs2GameObject.interact("Banana Tree", "Pick");
+            var tree = Microbot.getRs2TileObjectCache().query().withNameContains("Banana Tree").nearest();
+            if (tree != null) tree.click("Pick");
             sleep(800, 1500); // Sleep after each click
         }
     }
