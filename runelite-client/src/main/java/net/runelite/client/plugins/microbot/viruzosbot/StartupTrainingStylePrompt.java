@@ -27,8 +27,8 @@ public final class StartupTrainingStylePrompt {
             answer.set(JOptionPane.showOptionDialog(null,
                     "<html><body style='width:430px'>This account needs combat training before FFA "
                             + "(total level 120 or less).<br><br>Choose which style to buy gear for and train with:"
-                            + "<br><b>Mage</b> - Staff of air, wizard robes, Wizard Tower.<br>"
-                            + "<b>Ranged</b> - Blue partyhat, bows and leather armour, Lumbridge cow pen.</body></html>",
+                            + "<br><b>Mage</b> - Blue wizard hat, Staff of air, wizard robes, Wizard Tower.<br>"
+                            + "<b>Ranged</b> - Leather cowl/Coif, bows and leather armour, Lumbridge cow pen.</body></html>",
                     "Self-sufficient startup - training style",
                     JOptionPane.DEFAULT_OPTION,
                     JOptionPane.QUESTION_MESSAGE,

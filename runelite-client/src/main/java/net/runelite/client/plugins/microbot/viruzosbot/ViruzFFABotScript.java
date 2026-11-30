@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.25";
+	static final String VERSION = "1.0.26";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -317,6 +317,13 @@ public class ViruzFFABotScript extends Script
 	private boolean safeZoneEscapeActive = false;
 	private WorldPoint safeZoneReturnTarget = null;
 	private int safeZoneReturnAttempts = 0;
+
+	private static final int MAX_FEROX_TELEPORT_ATTEMPTS = 3;
+	private static final long FEROX_TELEPORT_RETRY_DELAY_MS = 1500L;
+	private static final long FEROX_TELEPORT_COOLDOWN_WAIT_MS = 20L * 60L * 1000L;
+	private boolean feroxTeleportPending = false;
+	private int feroxTeleportAttempts = 0;
+	private long nextFeroxTeleportAttemptMs = 0L;
 
 	private static final long MAX_SESSION_MS = 5L * 60L * 60L * 1000L;
 	private static final long FORCED_BREAK_MIN_MS = 5L * 60L * 1000L;
@@ -860,6 +867,9 @@ public class ViruzFFABotScript extends Script
 		this.nextMindRuneCheckMs = System.currentTimeMillis() + 10L * 60L * 1000L;
 		this.nextMiaScanMs = System.currentTimeMillis() + Rs2Random.between((int) MIA_SCAN_MIN_INTERVAL_MS, (int) MIA_SCAN_MAX_INTERVAL_MS);
 		this.nextUltradianUpdateMs = System.currentTimeMillis() + Rs2Random.between(600000, 1200000);
+		this.feroxTeleportPending = false;
+		this.feroxTeleportAttempts = 0;
+		this.nextFeroxTeleportAttemptMs = 0L;
 		lastSwitchLevelForCurrentStyle = Rs2Player.getRealSkillLevel(Skill.ATTACK);
 		nextStyleSwitchGain = ThreadLocalRandom.current().nextInt(4, 7);
 	}
@@ -867,6 +877,9 @@ public class ViruzFFABotScript extends Script
 	private void applyStartupModeRequests() {
 		if (this.stopFarmModeRequested) {
 			this.stopFarmModeRequested = false;
+			this.feroxTeleportPending = false;
+			this.feroxTeleportAttempts = 0;
+			this.nextFeroxTeleportAttemptMs = 0L;
 			this.selfSufficientStartup.stopFarm();
 			this.selfSufficientStartupDecided = true;
 			this.selfSufficientStartupDone = true;
@@ -876,6 +889,9 @@ public class ViruzFFABotScript extends Script
 		}
 		if (this.restockModeRequested) {
 			this.restockModeRequested = false;
+			this.feroxTeleportPending = false;
+			this.feroxTeleportAttempts = 0;
+			this.nextFeroxTeleportAttemptMs = 0L;
 			this.selfSufficientStartup.reset();
 			this.selfSufficientStartup.beginRestock();
 			this.selfSufficientStartupDecided = true;
@@ -886,6 +902,9 @@ public class ViruzFFABotScript extends Script
 		}
 		if (this.farmModeRequested) {
 			this.farmModeRequested = false;
+			this.feroxTeleportPending = false;
+			this.feroxTeleportAttempts = 0;
+			this.nextFeroxTeleportAttemptMs = 0L;
 			this.selfSufficientStartup.reset();
 			this.selfSufficientStartup.beginFarm();
 			this.selfSufficientStartupDecided = true;
@@ -917,6 +936,7 @@ public class ViruzFFABotScript extends Script
 						+ "+, or no melee gear with total level above "
 						+ SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD
 						+ ") - skipping self-sufficient startup");
+				queueFeroxTeleportIfNeeded();
 				return false;
 			}
 			this.log("Skip criteria not met (melee gear owned needs Attack/Strength/Defence "
@@ -934,10 +954,70 @@ public class ViruzFFABotScript extends Script
 			this.selfSufficientStartupDone = true;
 			this.status = "Self-sufficient startup complete";
 			this.log("Self-sufficient startup complete - starting the FFA loop");
+			queueFeroxTeleportIfNeeded();
 			return false;
 		}
 		this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
 		this.selfSufficientStartup.tick();
+		return true;
+	}
+
+	private void queueFeroxTeleportIfNeeded() {
+		WorldPoint tile = Rs2Player.getWorldLocation();
+		if (isAtClanWars() || (tile != null && this.STUCK.contains(tile))) {
+			return;
+		}
+		this.feroxTeleportPending = true;
+		this.feroxTeleportAttempts = 0;
+		this.nextFeroxTeleportAttemptMs = 0L;
+		this.status = "Returning to Ferox Enclave via Clan Wars teleport";
+		this.log(this.status);
+		sendDiscordEmbed("Returning to Ferox Enclave via Clan Wars minigame teleport");
+	}
+
+	private boolean handleFeroxTeleport() {
+		if (!this.feroxTeleportPending) {
+			return false;
+		}
+		if (isAtClanWars()) {
+			this.feroxTeleportPending = false;
+			this.feroxTeleportAttempts = 0;
+			this.nextFeroxTeleportAttemptMs = 0L;
+			this.status = "Back at Ferox Enclave";
+			this.log(this.status);
+			return false;
+		}
+		long now = System.currentTimeMillis();
+		if (now < this.nextFeroxTeleportAttemptMs) {
+			this.status = "Waiting for Clan Wars minigame teleport";
+			return true;
+		}
+		if (this.feroxTeleportAttempts >= MAX_FEROX_TELEPORT_ATTEMPTS) {
+			this.feroxTeleportAttempts = 0;
+			this.nextFeroxTeleportAttemptMs = now + FEROX_TELEPORT_COOLDOWN_WAIT_MS;
+			this.status = "Waiting for Clan Wars teleport cooldown";
+			this.log("Clan Wars teleport did not land - waiting instead of walking to "
+					+ getAreaNameFor(this.currentArea));
+			return true;
+		}
+		Rs2PlayerModel localPlayer = Rs2Player.getLocalPlayer();
+		if (isPlayerInCombat(localPlayer)) {
+			this.status = "Waiting for combat to end before returning to Ferox Enclave";
+			return true;
+		}
+		this.feroxTeleportAttempts++;
+		this.status = "Using Clan Wars minigame teleport to return to Ferox Enclave";
+		this.log(this.status + " (try " + this.feroxTeleportAttempts + "/"
+				+ MAX_FEROX_TELEPORT_ATTEMPTS + ")");
+		boolean arrived = this.selfSufficientStartup.teleportToClanWars();
+		this.nextFeroxTeleportAttemptMs = System.currentTimeMillis() + FEROX_TELEPORT_RETRY_DELAY_MS;
+		if (arrived) {
+			this.feroxTeleportPending = false;
+			this.feroxTeleportAttempts = 0;
+			this.nextFeroxTeleportAttemptMs = 0L;
+			this.status = "Back at Ferox Enclave";
+			this.log(this.status);
+		}
 		return true;
 	}
 
@@ -968,6 +1048,9 @@ public class ViruzFFABotScript extends Script
 			if (localPlayer == null) return;
 			WorldPoint localTile = localPlayer.getWorldLocation();
 			if (localTile == null) return;
+			if (handleFeroxTeleport()) {
+				return;
+			}
 			if (localTile.getPlane() == 1) {
 				try {
 					this.climbdownStairs();

@@ -71,28 +71,40 @@ public class SelfSufficientStartup {
 
     private static final WorldPoint STAND_TILE = new WorldPoint(3209, 3224, 1);
 
-    private static final String[] GEAR_NAMES = new String[]{"Blue partyhat", "Staff of air", "Blue wizard robe", "Blue skirt", "Yellow gloves", "Yellow boots", "Team-19 cape", "Wooden shield", "Amulet of power"};
+    private static final String MAGE_HEAD_NAME = "Blue wizard hat";
 
-    private static final int[] GEAR_IDS = new int[]{1042, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731};
+    private static final int MAGE_HEAD_ID = 579;
 
-    private static final int[] GEAR_BUY_PRICE = new int[]{18000, 1500, 1000, 1000, 1000, 2500, 1000, 500, 3000};
+    private static final String LEATHER_COWL_NAME = "Leather cowl";
+
+    private static final int LEATHER_COWL_ID = 1167;
+
+    private static final String COIF_NAME = "Coif";
+
+    private static final int COIF_ID = 1169;
+
+    private static final int RANGED_HEAD_LEVEL = 20;
+
+    private static final int HEAD_GEAR_BUY_PRICE = 1000;
+
+    private static final String[] GEAR_NAMES = new String[]{MAGE_HEAD_NAME, "Staff of air", "Blue wizard robe", "Blue skirt", "Yellow gloves", "Yellow boots", "Team-19 cape", "Wooden shield", "Amulet of power"};
+
+    private static final int[] GEAR_IDS = new int[]{MAGE_HEAD_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731};
+
+    private static final int[] GEAR_BUY_PRICE = new int[]{HEAD_GEAR_BUY_PRICE, 1500, 1000, 1000, 1000, 2500, 1000, 500, 3000};
 
     private static final String[] RANGED_GEAR_NAMES = new String[]{
-            "Blue partyhat", "Shortbow", "Oak shortbow", "Willow shortbow", "Maple shortbow", "Maple longbow",
+            LEATHER_COWL_NAME, "Shortbow", "Oak shortbow", "Willow shortbow", "Maple shortbow", "Maple longbow",
             "Leather body", "Studded body", "Leather chaps", "Studded chaps", "Leather vambraces", "Leather boots", "Amulet of power"
     };
 
     private static final int[] RANGED_GEAR_IDS = new int[]{
-            1042, 841, 843, 849, 853, 851, 1129, 1133, 1095, 1097, 1063, 1061, 1731
+            LEATHER_COWL_ID, 841, 843, 849, 853, 851, 1129, 1133, 1095, 1097, 1063, 1061, 1731
     };
 
     private static final int[] RANGED_GEAR_BUY_PRICE = new int[]{
-            18000, 1000, 200, 600, 1000, 1000, 500, 1000, 500, 1000, 500, 100, 3000
+            HEAD_GEAR_BUY_PRICE, 1000, 200, 600, 1000, 1000, 500, 1000, 500, 1000, 500, 100, 3000
     };
-
-    private static final int PARTYHAT_MIN_PRICE = 16000;
-    private static final int PARTYHAT_MAX_PRICE = 20000;
-    private static final int PARTYHAT_PRICE_STEP = 500;
 
     private static final int IRON_ARROW_ID = 884;
     private static final int MITHRIL_ARROW_ID = 888;
@@ -201,12 +213,12 @@ public class SelfSufficientStartup {
 
     private static final int[] KEEP_ITEM_IDS = new int[]{
             MIND_RUNE_ID, WATER_RUNE_ID,
-            1042, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
+            MAGE_HEAD_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
     };
 
     private static final int[] RANGED_KEEP_ITEM_IDS = new int[]{
             IRON_ARROW_ID, MITHRIL_ARROW_ID,
-            1042, 1129, 1133, 1095, 1097, 1063, 1061, 1731,
+            LEATHER_COWL_ID, COIF_ID, 1129, 1133, 1095, 1097, 1063, 1061, 1731,
             841, 843, 849, 853, 851
     };
 
@@ -322,15 +334,35 @@ public class SelfSufficientStartup {
     }
 
     private String[] gearNames() {
-        return isRanged() ? RANGED_GEAR_NAMES : GEAR_NAMES;
+        return isRanged()
+                ? withHead(RANGED_GEAR_NAMES, wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME)
+                : withHead(GEAR_NAMES, MAGE_HEAD_NAME);
     }
 
     private int[] gearIds() {
-        return isRanged() ? RANGED_GEAR_IDS : GEAR_IDS;
+        return isRanged()
+                ? withHead(RANGED_GEAR_IDS, wantsCoif() ? COIF_ID : LEATHER_COWL_ID)
+                : withHead(GEAR_IDS, MAGE_HEAD_ID);
     }
 
     private int[] gearPrices() {
-        return isRanged() ? RANGED_GEAR_BUY_PRICE : GEAR_BUY_PRICE;
+        return withHead(isRanged() ? RANGED_GEAR_BUY_PRICE : GEAR_BUY_PRICE, HEAD_GEAR_BUY_PRICE);
+    }
+
+    private boolean wantsCoif() {
+        return rangedLvl() >= RANGED_HEAD_LEVEL && defenceLvl() >= RANGED_HEAD_LEVEL;
+    }
+
+    private static String[] withHead(String[] gear, String head) {
+        String[] copy = Arrays.copyOf(gear, gear.length);
+        copy[0] = head;
+        return copy;
+    }
+
+    private static int[] withHead(int[] gear, int head) {
+        int[] copy = Arrays.copyOf(gear, gear.length);
+        copy[0] = head;
+        return copy;
     }
 
     private int magicLvl() {
@@ -414,7 +446,7 @@ public class SelfSufficientStartup {
     }
 
     public void beginRestock() {
-        startRestockPhases(false, false);
+        startRestockPhases(false);
     }
 
     public void beginRuneRestock() {
@@ -435,11 +467,11 @@ public class SelfSufficientStartup {
         log.info("[SS] Mind rune restock - home teleporting to Lumbridge before farming air talismans");
     }
 
-    private void startRestockPhases(boolean endgameRuneGrind, boolean returnToClanWars) {
+    private void startRestockPhases(boolean endgameRuneGrind) {
         this.restock = true;
         this.farm = false;
         this.endgame = endgameRuneGrind;
-        this.returnToClanWarsAfterRestock = returnToClanWars;
+        this.returnToClanWarsAfterRestock = true;
         this.restockFresh = true;
         this.batchesThisRun = RESTOCK_BATCHES;
         this.talismanBatch = 1;
@@ -1008,6 +1040,30 @@ public class SelfSufficientStartup {
         }
     }
 
+    private boolean depositAllKeepingTalismans() {
+        if (!Rs2Bank.isOpen())
+            return false;
+        if (!Rs2Bank.setWithdrawAsNote())
+            return false;
+        if (!Rs2Inventory.isEmpty()) {
+            log.info("[SS] BANK_NOTE_BATCH: clicking Deposit inventory widget");
+            if (!Rs2Bank.depositAll()) {
+                log.warn("[SS] BANK_NOTE_BATCH: Deposit inventory widget failed");
+                return false;
+            }
+            if (!Global.sleepUntil(Rs2Inventory::isEmpty, 3000)) {
+                log.warn("[SS] BANK_NOTE_BATCH: inventory not empty after Deposit inventory click");
+                return false;
+            }
+        }
+        if (!Rs2Bank.withdrawAll(AIR_TALISMAN_ID)) {
+            log.warn("[SS] BANK_NOTE_BATCH: could not withdraw air talismans from the bank");
+            return false;
+        }
+        return Global.sleepUntil(() -> Rs2Inventory.hasItem(AIR_TALISMAN_NOTED)
+                || Rs2Inventory.hasItem(AIR_TALISMAN_ID), 3000);
+    }
+
     private void doBankNoteBatch() {
         if (!Rs2Bank.isOpen()) {
             Rs2Bank.walkToBankAndUseBank();
@@ -1024,23 +1080,10 @@ public class SelfSufficientStartup {
                 if (!Rs2Bank.isOpen())
                     continue;
             }
-            Rs2Bank.setWithdrawAsNote();
-            Global.sleep(600, 900);
-            if (Rs2Inventory.hasItem(1438)) {
-                if (attempt % 2 == 1) {
-                    Rs2Bank.depositAll(1438);
-                } else {
-                    Rs2Bank.depositAll("Air talisman");
-                }
-                Global.sleepUntil(() -> !Rs2Inventory.hasItem(1438), 3000);
-            }
-            if (!Rs2Inventory.hasItem(1438)) {
-                Global.sleep(300, 500);
-                Rs2Bank.withdrawAll(1438);
-                Global.sleepUntil(() -> Rs2Inventory.hasItem(1439), 3000);
-            }
-            noted = (!Rs2Inventory.hasItem(1438) && Rs2Inventory.hasItem(1439));
-            log.info("[SS] BANK_NOTE_BATCH attempt {}: unnoted={} noted={} ok={}", attempt, Rs2Inventory.count(1438), Rs2Inventory.itemQuantity(1439), noted);
+            boolean banked = depositAllKeepingTalismans();
+            noted = banked && Rs2Inventory.hasItem(AIR_TALISMAN_NOTED) && !Rs2Inventory.hasItem(AIR_TALISMAN_ID);
+            log.info("[SS] BANK_NOTE_BATCH attempt {}: unnoted={} noted={} ok={}", attempt,
+                    Rs2Inventory.count(AIR_TALISMAN_ID), Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED), noted);
         }
         if (!noted) {
             log.warn("[SS] BANK_NOTE_BATCH failed - retrying next tick");
@@ -1195,13 +1238,10 @@ public class SelfSufficientStartup {
         long at = this.gearOfferAt.getOrDefault(name, 0L);
         int base = priceOf(name);
         int price = gearPrice(name);
-        boolean partyhat = name.equals("Blue partyhat");
-        int maxPrice = partyhat ? Math.min(PARTYHAT_MAX_PRICE, Math.max(PARTYHAT_MIN_PRICE, base + PARTYHAT_MAX_PRICE - PARTYHAT_MIN_PRICE))
-                : base + GEAR_MAX_BUMP;
-        int priceStep = partyhat ? PARTYHAT_PRICE_STEP : 1;
+        int maxPrice = base + GEAR_MAX_BUMP;
         if (active) {
             if (placed && now - at > GEAR_FILL_WAIT_MS && price < maxPrice) {
-                int nextPrice = Math.min(maxPrice, price + priceStep);
+                int nextPrice = Math.min(maxPrice, price + 1);
                 log.warn("[SS] BUY_GEAR: {} @ {} did not fill in {}s - cancelling, trying {}", name, price, GEAR_FILL_WAIT_MS / 1000, nextPrice);
                 Rs2GrandExchange.abortAllOffers(false);
                 Global.sleep(800, 1200);
@@ -1981,7 +2021,7 @@ public class SelfSufficientStartup {
 
     private void doHomeTeleport() {
         if (nearLumbridge(Rs2Player.getWorldLocation())) {
-            startRestockPhases(true, true);
+            startRestockPhases(true);
             return;
         }
         long now = System.currentTimeMillis();
@@ -2005,7 +2045,7 @@ public class SelfSufficientStartup {
         boolean arrived = Global.sleepUntil(() -> nearLumbridge(Rs2Player.getWorldLocation()), 35000);
         if (arrived) {
             Rs2Tab.switchTo(InterfaceTab.INVENTORY);
-            startRestockPhases(true, true);
+            startRestockPhases(true);
         } else {
             log.warn("[SS] HOME_TELEPORT: did not arrive in Lumbridge (try {})", this.tpTries);
         }
@@ -2019,9 +2059,9 @@ public class SelfSufficientStartup {
             return;
         }
         if (this.clanWarsTeleportTries >= 3) {
-            log.warn("[SS] TELEPORT_CLAN_WARS: minigame teleport did not land after {} tries - walking instead", this.clanWarsTeleportTries);
-            Rs2Walker.walkTo(CLAN_WARS_TILE, 3);
-            this.phase = Phase.WALK_TO_LOBBY;
+            log.warn("[SS] TELEPORT_CLAN_WARS: minigame teleport did not land after {} tries - handing back to the FFA loop",
+                    this.clanWarsTeleportTries);
+            this.phase = Phase.DONE;
             return;
         }
         this.clanWarsTeleportTries++;
@@ -2056,6 +2096,19 @@ public class SelfSufficientStartup {
     public boolean isAtClanWarsArea() {
         WorldPoint p = Rs2Player.getWorldLocation();
         return nearClanWars(p) || nearLobby(p);
+    }
+
+    /**
+     * Returns to the Ferox Enclave with the Clan Wars minigame teleport instead of relying on the
+     * walker, which cannot find a route from the Grand Exchange to the FFA area.
+     *
+     * @return true only if the player is observed in the Clan Wars/Ferox Enclave area afterwards
+     */
+    public boolean teleportToClanWars() {
+        if (nearClanWars(Rs2Player.getWorldLocation())) {
+            return true;
+        }
+        return minigameTeleportToClanWars();
     }
 
     private boolean nearLobby(WorldPoint p) {
