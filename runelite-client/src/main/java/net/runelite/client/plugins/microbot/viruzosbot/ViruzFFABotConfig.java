@@ -66,7 +66,7 @@ public interface ViruzFFABotConfig extends Config {
     @ConfigItem(keyName = "noDrag", name = "No Drag", description = "No Drag", position = 10, section = toggles)
     default boolean noDrag() { return false; }
 
-    @ConfigItem(keyName = "dragMode", name = "Drag-Mode", description = "Attack targets in Portal, wait for retaliation, then drag them east or west out of the Portal area", position = 11, section = toggles)
+    @ConfigItem(keyName = "dragMode", name = "Drag-Mode", description = "When in the Portal row, attack Portal targets, wait for retaliation, then drag them east or west out of the Portal area", position = 11, section = toggles)
     default boolean dragMode() { return false; }
 
     @ConfigItem(keyName = "hideHud", name = "Toggle HUD", description = "Hide/unhide the Viruz FFA Bot HUD overlay", position = 12, section = toggles)

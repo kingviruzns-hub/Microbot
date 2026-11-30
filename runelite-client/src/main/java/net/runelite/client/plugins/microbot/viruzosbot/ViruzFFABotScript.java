@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.26";
+	static final String VERSION = "1.0.27";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -105,6 +105,9 @@ public class ViruzFFABotScript extends Script
 		this.lureMultiEnabled = config.lureMulti();
 		this.noDragEnabled = config.noDrag();
 		this.dragModeEnabled = config.dragMode();
+		if (!this.dragModeEnabled) {
+			resetDragMode();
+		}
 		if (this.lureMultiEnabled) {
 			this.noDragEnabled = false;
 		}
@@ -164,19 +167,28 @@ public class ViruzFFABotScript extends Script
 	private final WorldArea SECOND_TOWER1 = new WorldArea(3364, 4812, 3, 6, 0);
 	private final WorldArea SECOND_TOWER2 = new WorldArea(3366, 4812, 4, 3, 0);
 	private final WorldArea SECOND_TOWER3 = new WorldArea(3369, 4806, 5, 9, 0);
+	private static final WorldPoint DRAG_HOME = new WorldPoint(3327, 4761, 0);
+	private static final WorldPoint DRAG_EAST_PRE = new WorldPoint(3337, 4761, 0);
+	private static final WorldPoint DRAG_WEST_PRE = new WorldPoint(3317, 4761, 0);
 	private static final WorldPoint DRAG_EAST = new WorldPoint(3376, 4762, 0);
 	private static final WorldPoint DRAG_WEST = new WorldPoint(3277, 4762, 0);
+	private static final int DRAG_ROW_MIN_Y = 4760;
+	private static final int DRAG_ROW_MAX_Y = 4767;
 	private static final int DRAG_SAFE_ZONE_Y = 4758;
-	private static final int DRAG_ARRIVE_DISTANCE = 1;
-	private static final int DRAG_CLOSE_DISTANCE = 3;
-	private static final int DRAG_FOLLOW_DISTANCE = 8;
-	private static final long DRAG_RETALIATE_TIMEOUT_MS = 4000L;
-	private static final long DRAG_CLOSE_TIMEOUT_MS = 8000L;
+	private static final int DRAG_ARRIVE_DISTANCE = 2;
+	private static final int DRAG_RETURN_ARRIVE_DISTANCE = 1;
+	private static final int DRAG_SUCCESS_EDGE_DISTANCE = 3;
+	private static final long DRAG_ATTACK_TIMEOUT_MS = 4000L;
+	private static final long DRAG_ATTACK_RETRY_DELAY_MS = 700L;
+	private static final long DRAG_NOT_FOLLOWING_TIMEOUT_MS = 6000L;
+	private static final long DRAG_TARGET_LOST_TIMEOUT_MS = 3000L;
+	private static final long DRAG_TOO_FAR_TIMEOUT_MS = 2000L;
+	private static final long DRAG_WALK_RECLICK_MS = 2200L;
 	private static final long DRAG_WALK_TIMEOUT_MS = 20_000L;
-	private static final int DRAG_STEP_SLEEP_MIN_MS = 150;
-	private static final int DRAG_STEP_SLEEP_MAX_MS = 350;
-	private static final int DRAG_MAX_STEPS = 300;
-	private static final int DRAG_MAX_REENGAGE_ATTEMPTS = 5;
+	private static final int DRAG_MAX_REATTACKS = 4;
+	private static final int DRAG_MAX_STEP_DISTANCE = 14;
+	private static final int DRAG_STEP_SLEEP_MIN_MS = 120;
+	private static final int DRAG_STEP_SLEEP_MAX_MS = 240;
 	private static final int OBSTACLE_AVOID_RADIUS = 2;
 	private static final long OBSTACLE_AVOID_COOLDOWN_MS = 60_000L;
 	@Getter
@@ -257,6 +269,26 @@ public class ViruzFFABotScript extends Script
 	@Getter
 	@Setter
 	private boolean dragModeEnabled = false;
+
+	private enum DragPhase { NONE, PRE_POSITION, ATTACK, WALK }
+
+	private DragPhase dragPhase = DragPhase.NONE;
+	private String dragTargetKey = null;
+	private boolean dragWest = false;
+	private int dragStartTargetX = 0;
+	private int dragRowY = DRAG_HOME.getY();
+	private long dragStartedAtMs = 0L;
+	private long dragLastAttackAtMs = 0L;
+	private long dragLastOppXAtMs = 0L;
+	private int dragLastOppX = 0;
+	private long dragNotFollowingSinceMs = 0L;
+	private long dragTargetLostSinceMs = 0L;
+	private long dragTooSlowSinceMs = 0L;
+	private long dragLastWalkAtMs = 0L;
+	private int dragReattacks = 0;
+	private boolean dragConfirmed = false;
+	private boolean dragForceAttack = false;
+
 	@Setter
     private ViruzFFABotConfig config;
 	private final Set<String> focusPlayerNames = new HashSet<>();
@@ -745,6 +777,7 @@ public class ViruzFFABotScript extends Script
 
 	@Override
 	public void shutdown() {
+		resetDragMode();
 		stopTutorialIsland();
 		saveTrackerInfo();
 		sendDiscordEmbed("🛑 Stopped script");
@@ -1049,6 +1082,9 @@ public class ViruzFFABotScript extends Script
 			WorldPoint localTile = localPlayer.getWorldLocation();
 			if (localTile == null) return;
 			if (handleFeroxTeleport()) {
+				return;
+			}
+			if (handleDragMode()) {
 				return;
 			}
 			if (localTile.getPlane() == 1) {
@@ -1855,8 +1891,8 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 			final String targetName = (target.getName() == null) ? "" : target.getName().toLowerCase(Locale.ROOT).trim();
-			if (this.isPortalDragEligible(target)) {
-				this.dragPortalTarget(target, localPlayer);
+			if (this.isDragModeEligible(target, localTile)) {
+				this.beginDragMode(target, localTile);
 				return;
 			}
 			if (!localInSafeZone && isLureBot(target.getName()) && !noDragEnabled) {
@@ -2281,133 +2317,332 @@ public class ViruzFFABotScript extends Script
 		}
 	}
 
-	private boolean isPortalDragEligible(Rs2PlayerModel target) {
-		if (!this.dragModeEnabled || target == null) return false;
-		WorldArea portal = this.areaMap.get("Portal");
-		if (this.currentArea == null || !this.currentArea.equals(portal)) return false;
+	private boolean isDragModeEligible(Rs2PlayerModel target, WorldPoint localTile) {
+		if (!this.dragModeEnabled || target == null || localTile == null) return false;
+		if (this.dragPhase != DragPhase.NONE) return false;
+		if (isInDragRow(localTile)) return false;
 		WorldPoint targetTile = target.getWorldLocation();
-		return targetTile != null && portal.contains(targetTile);
+		if (isInDragRow(targetTile)) return false;
+		String key = normalizeActorName(target.getName());
+		return !key.isEmpty() && this.attackSet.contains(key) && !isMiaSuspended(key);
 	}
 
-	private void dragPortalTarget(Rs2PlayerModel target, Rs2PlayerModel localPlayer) {
-		if (localPlayer == null || !playerExists(target)) return;
-		WorldPoint localTile = localPlayer.getWorldLocation();
-		WorldArea portal = this.areaMap.get("Portal");
-		if (localTile == null || portal == null || !portal.contains(localTile)) return;
-
-		final String targetName = target.getName();
-		if (targetName == null) return;
-		final String targetKey = targetName.toLowerCase(Locale.ROOT).trim();
-		if (targetKey.isEmpty() || !this.attackSet.contains(targetKey) || isMiaSuspended(targetKey)) return;
-
-		final boolean dragEast = ThreadLocalRandom.current().nextBoolean();
-		final WorldPoint dragPoint = dragEast ? DRAG_EAST : DRAG_WEST;
-		final String direction = dragEast ? "east" : "west";
-
-		this.status = "Drag-Mode: engaging " + targetName;
-		this.log("Drag-Mode: dragging " + targetName + " " + direction);
-		sendDiscordEmbed("Drag-Mode: dragging " + targetName + " " + direction);
-
-		if (this.attackAndWaitForRetaliation(target, targetKey, localPlayer)) {
-			this.status = "Drag-Mode: " + targetName + " did not retaliate";
-			Rs2Walker.setTarget(null, "viruz: drag-mode disengage");
-			return;
-		}
-		this.sessionTracker.recordAttack();
-		this.playerStats.recordAttack(targetName);
-		this.status = "Drag-Mode: dragging " + targetName + " " + direction;
-
-		boolean reached = this.dragTargetToPoint(target, targetKey, localPlayer, dragPoint);
-		if (!reached) {
-			this.status = "Drag-Mode: drag interrupted";
-			Rs2Walker.setTarget(null, "viruz: drag-mode interrupted");
-			return;
-		}
-
-		boolean close = this.waitForTargetClose(target, localPlayer);
-		int reengages = 0;
-		while (!close && reengages++ < DRAG_MAX_REENGAGE_ATTEMPTS && playerExists(target)) {
-			this.status = "Drag-Mode: target not following, re-attacking " + targetName;
-			if (this.attackAndWaitForRetaliation(target, targetKey, localPlayer)) {
-				break;
-			}
-			this.dragTargetToPoint(target, targetKey, localPlayer, dragPoint);
-			close = this.waitForTargetClose(target, localPlayer);
-		}
-
-		if (!close) {
-			this.status = "Drag-Mode: " + targetName + " stopped following";
-			this.log(this.status);
-			Rs2Walker.setTarget(null, "viruz: drag-mode target lost");
-			return;
-		}
-
-		this.runSafeZoneAndReturnToPortal(localPlayer);
+	private boolean isInDragRow(WorldPoint tile) {
+		return tile == null || tile.getPlane() != 0
+				|| tile.getY() < DRAG_ROW_MIN_Y || tile.getY() > DRAG_ROW_MAX_Y
+				|| tile.getX() < DRAG_WEST.getX() || tile.getX() > DRAG_EAST.getX();
 	}
 
-	private boolean dragTargetToPoint(Rs2PlayerModel target,
-									  String targetKey,
-									  Rs2PlayerModel localPlayer,
-									  WorldPoint dragPoint) {
-		int reengageFailures = 0;
-		long lastReengageAtMs = 0L;
-		for (int step = 0; step < DRAG_MAX_STEPS; step++) {
-			if (!playerExists(target) || !playerExists(localPlayer)) return false;
-			WorldPoint localTile = localPlayer.getWorldLocation();
-			WorldPoint targetTile = target.getWorldLocation();
-			if (localTile == null) return false;
-			if (localTile.distanceTo(dragPoint) <= DRAG_ARRIVE_DISTANCE) return true;
-			if (targetTile != null && targetTile.distanceTo(dragPoint) <= DRAG_ARRIVE_DISTANCE) return true;
+	private void beginDragMode(Rs2PlayerModel target, WorldPoint localTile) {
+		WorldPoint targetTile = target.getWorldLocation();
+		if (targetTile == null) return;
+		resetDragMode();
 
-			if (!this.isTargetFollowing(target, localPlayer)) {
-				long now = System.currentTimeMillis();
-				boolean targetInRange = targetTile != null
-						&& localTile.distanceTo(targetTile) <= MAX_TARGET_DISTANCE;
-				if (targetInRange && now - lastReengageAtMs >= 2000L) {
-					lastReengageAtMs = now;
-					this.status = "Drag-Mode: re-attacking " + target.getName();
-					if (this.attackAndWaitForRetaliation(target, targetKey, localPlayer)
-							&& ++reengageFailures >= DRAG_MAX_REENGAGE_ATTEMPTS) {
-						return false;
-					}
-					if (!playerExists(target)) return false;
-				}
-			}
+		this.dragTargetKey = normalizeActorName(target.getName());
+		this.dragWest = targetTile.getX() < DRAG_HOME.getX();
+		this.dragStartTargetX = targetTile.getX();
+		this.dragRowY = Math.max(DRAG_ROW_MIN_Y, Math.min(targetTile.getY(), DRAG_ROW_MAX_Y));
+		this.dragStartedAtMs = System.currentTimeMillis();
+		this.dragPhase = DragPhase.PRE_POSITION;
 
-			WalkerState state = Rs2Walker.walkStep(dragPoint, DRAG_ARRIVE_DISTANCE);
-			if (state == WalkerState.ARRIVED) return true;
-			if (state == WalkerState.UNREACHABLE || state == WalkerState.EXIT) return false;
-			this.sleepWithFatigue(DRAG_STEP_SLEEP_MIN_MS, DRAG_STEP_SLEEP_MAX_MS);
-		}
-		return false;
+		String direction = this.dragWest ? "west" : "east";
+		this.status = "Drag-Mode: positioning to drag " + target.getName() + " " + direction;
+		this.log("Drag-Mode: engaging " + target.getName() + " (" + direction + ") from " + localTile);
+		sendDiscordEmbed("Drag-Mode: dragging **" + target.getName() + "** " + direction);
 	}
 
-	private boolean attackAndWaitForRetaliation(Rs2PlayerModel target,
-												String targetKey,
-												Rs2PlayerModel localPlayer) {
-		if (target == null || localPlayer == null || targetKey == null || targetKey.isEmpty()) return true;
-		if (!playerExists(target)) return true;
-		if (this.isTargetRetaliating(target, localPlayer)) return false;
+	private boolean handleDragMode() {
+		if (this.dragPhase == DragPhase.NONE) return false;
+		if (!this.dragModeEnabled) {
+			resetDragMode();
+			return false;
+		}
 
-		if (this.notInteractingWith(targetKey)) {
-			if (!this.isPlayerOnScreen(target) && !this.rotateCameraToFace(target)) {
+		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
+		WorldPoint localTile = local == null ? null : local.getWorldLocation();
+		if (!playerExists(local) || isInDragRow(localTile)) {
+			resetDragMode();
+			return false;
+		}
+
+		Rs2PlayerModel target = findDragTarget();
+		if (!playerExists(target)) {
+			long now = System.currentTimeMillis();
+			if (this.dragTargetLostSinceMs == 0L) {
+				this.dragTargetLostSinceMs = now;
+				this.status = "Drag-Mode: target lost, waiting for reappearance";
 				return true;
+			}
+			if (now - this.dragTargetLostSinceMs < DRAG_TARGET_LOST_TIMEOUT_MS) {
+				return true;
+			}
+			abortDragMode("target lost");
+			return false;
+		}
+		this.dragTargetLostSinceMs = 0L;
+
+		switch (this.dragPhase) {
+			case PRE_POSITION:
+				tickDragPrePosition(target, localTile);
+				break;
+			case ATTACK:
+				tickDragAttack(target, local);
+				break;
+			case WALK:
+				tickDragWalk(target, local, localTile);
+				break;
+			default:
+				resetDragMode();
+				return false;
+		}
+		return true;
+	}
+
+	private Rs2PlayerModel findDragTarget() {
+		if (this.dragTargetKey == null) return null;
+		String key = this.dragTargetKey;
+		return getPlayers(p -> key.equals(normalizeActorName(p.getName()))).findFirst().orElse(null);
+	}
+
+	private void tickDragPrePosition(Rs2PlayerModel target, WorldPoint localTile) {
+		WorldPoint targetTile = target.getWorldLocation();
+		if (isInDragRow(targetTile)) {
+			abortDragMode("target left the Portal row");
+			return;
+		}
+
+		WorldPoint preTile = dragPreTile(targetTile);
+		this.status = "Drag-Mode: positioning " + (this.dragWest ? "west" : "east") + " of " + target.getName();
+		if (localTile.distanceTo(preTile) <= DRAG_ARRIVE_DISTANCE) {
+			this.dragPhase = DragPhase.ATTACK;
+			return;
+		}
+
+		WalkerState state = dragWalkStep(preTile);
+		if (state == WalkerState.ARRIVED) {
+			this.dragPhase = DragPhase.ATTACK;
+			return;
+		}
+		if (state == WalkerState.UNREACHABLE || state == WalkerState.EXIT) {
+			abortDragMode("pre-position unreachable");
+		}
+	}
+
+	private WorldPoint dragPreTile(WorldPoint targetTile) {
+		if (this.dragWest) {
+			int x = Math.min(DRAG_WEST_PRE.getX(),
+					Math.max(targetTile.getX() - 6, DRAG_WEST.getX() + 15));
+			return new WorldPoint(x, DRAG_WEST_PRE.getY(), 0);
+		}
+		int x = Math.max(DRAG_EAST_PRE.getX(),
+				Math.min(targetTile.getX() + 6, DRAG_EAST.getX() - 15));
+		return new WorldPoint(x, DRAG_EAST_PRE.getY(), 0);
+	}
+
+	private void tickDragAttack(Rs2PlayerModel target, Rs2PlayerModel local) {
+		long now = System.currentTimeMillis();
+		if (this.dragLastAttackAtMs > 0L && now - this.dragLastAttackAtMs < DRAG_ATTACK_RETRY_DELAY_MS) {
+			return;
+		}
+		this.dragLastAttackAtMs = now;
+
+		boolean landed;
+		if (this.dragForceAttack || this.notInteractingWith(this.dragTargetKey)) {
+			this.dragForceAttack = false;
+			if (!this.isPlayerOnScreen(target) && !this.rotateCameraToFace(target)) {
+				this.status = "Drag-Mode: cannot see " + target.getName();
+				return;
 			}
 			if (!this.rightClickInteract(target)) {
-				return true;
+				this.status = "Drag-Mode: attack click failed on " + target.getName();
+				return;
 			}
-			Global.sleepUntil(() -> !this.notInteractingWith(targetKey), 1500);
+			landed = Global.sleepUntil(() -> !this.notInteractingWith(this.dragTargetKey), 1500);
+		} else {
+			landed = true;
 		}
 
-		boolean retaliated = Global.sleepUntil(
-				() -> this.isTargetRetaliating(target, localPlayer),
-				(int) DRAG_RETALIATE_TIMEOUT_MS);
-		if (retaliated) {
-			this.lastAttackAttemptAtMs = System.currentTimeMillis();
-			this.lastSameTargetAttemptAtMs = this.lastAttackAttemptAtMs;
-			this.lastAttackTargetName = targetKey;
+		if (!landed) {
+			this.status = "Drag-Mode: attack did not land on " + target.getName();
+			return;
 		}
-		return !retaliated;
+
+		this.dragStartedAtMs = System.currentTimeMillis();
+		this.dragConfirmed = false;
+		this.dragNotFollowingSinceMs = 0L;
+		WorldPoint targetTile = target.getWorldLocation();
+		this.dragLastOppX = targetTile == null ? 0 : targetTile.getX();
+		this.dragLastOppXAtMs = this.dragStartedAtMs;
+		this.dragPhase = DragPhase.WALK;
+		this.status = "Drag-Mode: dragging " + target.getName() + " " + (this.dragWest ? "west" : "east");
+
+		this.lastAttackAttemptAtMs = this.dragStartedAtMs;
+		this.lastSameTargetAttemptAtMs = this.dragStartedAtMs;
+		this.lastAttackTargetName = this.dragTargetKey;
+		this.sessionTracker.recordAttack();
+		this.playerStats.recordAttack(target.getName());
+		recordMiaEngagement(target.getName(), target, local, this.dragStartedAtMs);
+	}
+
+	private void tickDragWalk(Rs2PlayerModel target, Rs2PlayerModel local, WorldPoint localTile) {
+		WorldPoint targetTile = target.getWorldLocation();
+		if (isInDragRow(targetTile)) {
+			abortDragMode("target left the Portal row");
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		double distance = localTile.distanceTo(targetTile);
+		boolean targetingUs = this.isTargetRetaliating(target, local);
+
+		if (distance > MAX_TARGET_DISTANCE) {
+			boolean movingThisWay = this.isPlayerMoving(target)
+					&& (this.dragWest ? targetTile.getX() < localTile.getX() : targetTile.getX() > localTile.getX());
+			if (!movingThisWay && !targetingUs) {
+				if (this.dragTooSlowSinceMs == 0L) {
+					this.dragTooSlowSinceMs = now;
+				} else if (now - this.dragTooSlowSinceMs > DRAG_TOO_FAR_TIMEOUT_MS) {
+					abortDragMode("target too far");
+					return;
+				}
+			} else {
+				this.dragTooSlowSinceMs = 0L;
+			}
+		} else {
+			this.dragTooSlowSinceMs = 0L;
+		}
+
+		int oppX = targetTile.getX();
+		boolean good = false;
+		boolean bad = false;
+		if (this.dragLastOppX != 0 && now - this.dragLastOppXAtMs >= 600L) {
+			good = this.dragWest ? oppX < this.dragLastOppX : oppX > this.dragLastOppX;
+			bad = this.dragWest ? oppX > this.dragLastOppX : oppX < this.dragLastOppX;
+			this.dragLastOppX = oppX;
+			this.dragLastOppXAtMs = now;
+		} else if (this.dragLastOppX == 0) {
+			this.dragLastOppX = oppX;
+			this.dragLastOppXAtMs = now;
+		}
+
+		if (targetingUs || (good && this.isPlayerMoving(target))) {
+			this.dragConfirmed = true;
+		}
+
+		boolean ranBack = this.dragWest
+				? oppX > this.dragStartTargetX + 12
+				: oppX < this.dragStartTargetX - 12;
+		if (ranBack) {
+			abortDragMode("target ran back");
+			return;
+		}
+
+		if (!this.dragConfirmed && now - this.dragStartedAtMs > DRAG_ATTACK_TIMEOUT_MS) {
+			retryDragAttack(target, "did not retaliate");
+			return;
+		}
+
+		boolean following = (targetingUs || good) && !bad;
+		if (!following && distance > 5.0) {
+			if (this.dragNotFollowingSinceMs == 0L) {
+				this.dragNotFollowingSinceMs = now;
+			} else if (now - this.dragNotFollowingSinceMs > DRAG_NOT_FOLLOWING_TIMEOUT_MS) {
+				retryDragAttack(target, "stopped following");
+				return;
+			}
+		} else {
+			this.dragNotFollowingSinceMs = 0L;
+		}
+
+		boolean reached = this.dragWest
+				? localTile.getX() <= DRAG_WEST.getX() + DRAG_SUCCESS_EDGE_DISTANCE
+				: localTile.getX() >= DRAG_EAST.getX() - DRAG_SUCCESS_EDGE_DISTANCE;
+		if (reached) {
+			completeDragMode(target, local);
+			return;
+		}
+
+		if (!this.isPlayerMoving(local) || now - this.dragLastWalkAtMs >= DRAG_WALK_RECLICK_MS) {
+			WalkerState state = Rs2Walker.walkStep(dragDestination(localTile), DRAG_ARRIVE_DISTANCE);
+			this.dragLastWalkAtMs = now;
+			if (state == WalkerState.UNREACHABLE || state == WalkerState.EXIT) {
+				abortDragMode("walk unreachable");
+			}
+		}
+	}
+
+	private void retryDragAttack(Rs2PlayerModel target, String reason) {
+		if (this.dragReattacks++ >= DRAG_MAX_REATTACKS) {
+			abortDragMode(reason);
+			return;
+		}
+		this.dragStartedAtMs = System.currentTimeMillis();
+		this.dragLastAttackAtMs = 0L;
+		this.dragNotFollowingSinceMs = 0L;
+		this.dragForceAttack = true;
+		this.dragPhase = DragPhase.ATTACK;
+		this.status = "Drag-Mode: re-attacking " + target.getName() + " (" + reason + ")";
+	}
+
+	private WorldPoint dragDestination(WorldPoint localTile) {
+		WorldPoint edge = this.dragWest ? DRAG_WEST : DRAG_EAST;
+		int x = this.dragWest
+				? Math.max(localTile.getX() - DRAG_MAX_STEP_DISTANCE, edge.getX())
+				: Math.min(localTile.getX() + DRAG_MAX_STEP_DISTANCE, edge.getX());
+		int y = Math.abs(localTile.getX() - edge.getX()) > DRAG_MAX_STEP_DISTANCE + 2
+				? this.dragRowY : edge.getY();
+		y = Math.max(DRAG_ROW_MIN_Y, Math.min(y, DRAG_ROW_MAX_Y));
+		return new WorldPoint(x, y, 0);
+	}
+
+	private WalkerState dragWalkStep(WorldPoint point) {
+		WalkerState state = Rs2Walker.walkStep(point, ViruzFFABotScript.DRAG_ARRIVE_DISTANCE);
+		if (state == null) return WalkerState.UNREACHABLE;
+		if (state != WalkerState.ARRIVED) {
+			this.sleepWithFatigue(DRAG_STEP_SLEEP_MIN_MS, DRAG_STEP_SLEEP_MAX_MS);
+		}
+		return state;
+	}
+
+	private void completeDragMode(Rs2PlayerModel target, Rs2PlayerModel local) {
+		String name = target.getName() == null ? this.dragTargetKey : target.getName();
+		this.status = "Drag-Mode: dragged " + name + " " + (this.dragWest ? "west" : "east");
+		this.log(this.status);
+		if (this.dragTargetKey != null) {
+			this.targetCooldownUntilMs.put(this.dragTargetKey, System.currentTimeMillis() + 30_000L);
+		}
+		resetDragMode();
+		sendDiscordEmbed("Drag-Mode: dragged **" + name + "** " + (this.dragWest ? "west" : "east"));
+		this.runSafeZoneAndReturnToPortal(local);
+	}
+
+	private void abortDragMode(String reason) {
+		String name = this.dragTargetKey == null ? "target" : this.dragTargetKey;
+		this.status = "Drag-Mode: " + reason + " (" + name + ")";
+		this.log(this.status);
+		if (this.dragTargetKey != null) {
+			this.targetCooldownUntilMs.put(this.dragTargetKey, System.currentTimeMillis() + 5_000L);
+		}
+		resetDragMode();
+	}
+
+	private void resetDragMode() {
+		this.dragPhase = DragPhase.NONE;
+		this.dragTargetKey = null;
+		this.dragWest = false;
+		this.dragStartTargetX = 0;
+		this.dragStartedAtMs = 0L;
+		this.dragLastAttackAtMs = 0L;
+		this.dragLastOppX = 0;
+		this.dragLastOppXAtMs = 0L;
+		this.dragNotFollowingSinceMs = 0L;
+		this.dragTargetLostSinceMs = 0L;
+		this.dragTooSlowSinceMs = 0L;
+		this.dragLastWalkAtMs = 0L;
+		this.dragReattacks = 0;
+		this.dragConfirmed = false;
+		this.dragForceAttack = false;
+		Rs2Walker.setTarget(null, "viruz: drag-mode reset");
 	}
 
 	private boolean isTargetRetaliating(Rs2PlayerModel target, Rs2PlayerModel localPlayer) {
@@ -2417,37 +2652,6 @@ public class ViruzFFABotScript extends Script
 		String localName = normalizeActorName(localPlayer.getName());
 		String interactingName = normalizeActorName(interacting.getName());
 		return !localName.isEmpty() && localName.equals(interactingName);
-	}
-
-	private boolean isTargetFollowing(Rs2PlayerModel target, Rs2PlayerModel localPlayer) {
-		if (localPlayer == null || !playerExists(target)) return false;
-		if (this.isTargetRetaliating(target, localPlayer)) return true;
-		WorldPoint localTile = localPlayer.getWorldLocation();
-		WorldPoint targetTile = target.getWorldLocation();
-		if (localTile == null || targetTile == null) return false;
-		return localTile.distanceTo(targetTile) <= DRAG_FOLLOW_DISTANCE;
-	}
-
-	private boolean waitForTargetClose(Rs2PlayerModel target, Rs2PlayerModel localPlayer) {
-		long deadline = System.currentTimeMillis() + ViruzFFABotScript.DRAG_CLOSE_TIMEOUT_MS;
-		while (System.currentTimeMillis() < deadline) {
-			if (!playerExists(target) || !playerExists(localPlayer)) {
-				return false;
-			}
-			if (this.isTargetCloseOrRetaliating(target, localPlayer)) return true;
-			this.sleepWithFatigue(250, 500);
-		}
-		return false;
-	}
-
-	private boolean isTargetCloseOrRetaliating(Rs2PlayerModel target, Rs2PlayerModel localPlayer) {
-		if (localPlayer == null || !playerExists(target)) return false;
-		WorldPoint localTile = localPlayer.getWorldLocation();
-		WorldPoint targetTile = target.getWorldLocation();
-		if (localTile == null || targetTile == null) return false;
-		int distance = localTile.distanceTo(targetTile);
-		return distance <= DRAG_CLOSE_DISTANCE
-				|| (distance <= DRAG_FOLLOW_DISTANCE && this.isTargetRetaliating(target, localPlayer));
 	}
 
 	private void runSafeZoneAndReturnToPortal(Rs2PlayerModel localPlayer) {
@@ -2486,7 +2690,7 @@ public class ViruzFFABotScript extends Script
 		if (point == null) return false;
 		long deadline = System.currentTimeMillis() + ViruzFFABotScript.DRAG_WALK_TIMEOUT_MS;
 		while (System.currentTimeMillis() < deadline) {
-			WalkerState state = Rs2Walker.walkStep(point, ViruzFFABotScript.DRAG_ARRIVE_DISTANCE);
+			WalkerState state = Rs2Walker.walkStep(point, DRAG_RETURN_ARRIVE_DISTANCE);
 			if (state == WalkerState.ARRIVED) {
 				Rs2Walker.setTarget(null, "viruz: drag-mode walk complete");
 				return true;
