@@ -236,6 +236,9 @@ public class SelfSufficientStartup {
     private static final String HOME_TELEPORT_SPELL = "Lumbridge Home Teleport";
     private static final int HOME_TELEPORT_MAX_TRIES = 3;
 
+    private static final int HP_BREAK_ENTER = 5;
+    private static final double HP_BREAK_RESUME_PERCENT = 80.0;
+
     private static final int RAPID_STYLE_CHILD = 10;   // combat widget 593
     private static final int LONGRANGE_STYLE_CHILD = 18;
     private static final int LONGRANGE_STYLE_VALUE = 3;
@@ -481,6 +484,8 @@ public class SelfSufficientStartup {
         this.noAmmoSince = 0L;
         this.lastGateAt = 0L;
         this.lastCowStyleAt = 0L;
+        this.hpBreak = false;
+        this.hpBreakSince = 0L;
         this.lastAutoCastAt = 0L;
         this.autoCastRejectLevel = -1;
         resetMarketState();
@@ -1690,6 +1695,10 @@ public class SelfSufficientStartup {
 
     private long lastCowStyleAt = 0L;
 
+    private boolean hpBreak = false;
+
+    private long hpBreakSince = 0L;
+
     private boolean nearLumbridge(WorldPoint p) {
         return (p != null && p.getPlane() <= 2 && p.getY() < 4000 && p.distanceTo2D(LUMBRIDGE) <= 45);
     }
@@ -1828,12 +1837,50 @@ public class SelfSufficientStartup {
         return Rs2CombatSpells.WIND_STRIKE;
     }
 
+    /**
+     * Stops training and waits out a break when hitpoints get dangerously low.
+     * <p>
+     * The break is entered at {@link #HP_BREAK_ENTER} HP, retreats out of the cow pen so the
+     * cows cannot keep hitting us, and only ends once hitpoints are back above
+     * {@link #HP_BREAK_RESUME_PERCENT}% of the real level.
+     *
+     * @return true while the break is active, meaning the caller must skip training this tick
+     */
+    private boolean handleLowHealthBreak() {
+        int hp = Rs2Player.getBoostedSkillLevel(Skill.HITPOINTS);
+        double healthPercent = Rs2Player.getHealthPercentage();
+        if (!this.hpBreak) {
+            if (hp >= HP_BREAK_ENTER)
+                return false;
+            this.hpBreak = true;
+            this.hpBreakSince = System.currentTimeMillis();
+            log.warn("[SS] TRAIN: hitpoints down to {} - taking an AFK break until above {}%", hp, (int) HP_BREAK_RESUME_PERCENT);
+        }
+        if (healthPercent > HP_BREAK_RESUME_PERCENT) {
+            long waitedSeconds = (System.currentTimeMillis() - this.hpBreakSince) / 1000L;
+            this.hpBreak = false;
+            this.hpBreakSince = 0L;
+            Microbot.status = "Training";
+            log.info("[SS] TRAIN: hitpoints back to {}% after {}s - resuming training", (int) healthPercent, waitedSeconds);
+            return false;
+        }
+        WorldPoint p = Rs2Player.getWorldLocation();
+        if (inCowField(p)) {
+            Rs2Walker.walkTo(COW_OUTSIDE, 2);
+        }
+        Microbot.status = "HP break (" + (int) healthPercent + "%) - waiting to heal";
+        Global.sleep(600, 900);
+        return true;
+    }
+
     private void doTrain() {
         if (Rs2Dialogue.isInDialogue()) {
             Rs2Dialogue.clickContinue();
             Global.sleep(300, 500);
             return;
         }
+        if (handleLowHealthBreak())
+            return;
         if (isRanged()) {
             doRangedTrain();
             return;
