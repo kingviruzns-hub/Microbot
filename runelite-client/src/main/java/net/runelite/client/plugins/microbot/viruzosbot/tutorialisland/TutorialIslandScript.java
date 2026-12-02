@@ -6,11 +6,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import net.runelite.api.Actor;
+import net.runelite.api.ObjectComposition;
 import net.runelite.api.Skill;
+import net.runelite.api.coords.WorldArea;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
@@ -19,6 +23,7 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.util.antiban.Rs2Antiban;
 import net.runelite.client.plugins.microbot.util.antiban.Rs2AntibanSettings;
@@ -66,7 +71,10 @@ public class TutorialIslandScript extends Script
     private static final int NPC_TALK_REACH = 2;
     private static final int GATE_REACH = 3;
     private static final int GATE_WALK_REACH = 2;
-    private static final WorldPoint GATE_FALLBACK = new WorldPoint(3112, 9519, 0);
+    private static final WorldPoint GATE_FALLBACK = new WorldPoint(3111, 9518, 0);
+    private static final WorldArea RAT_PEN_AREA = new WorldArea(3102, 9515, 9, 8, 0);
+    private static final WorldPoint RAT_PEN_INSIDE_TILE = new WorldPoint(3106, 9518, 0);
+    private static final WorldPoint RAT_PEN_OUTSIDE_TILE = new WorldPoint(3112, 9518, 0);
     private static final WorldPoint CHICKEN_STAND = new WorldPoint(3140, 3091, 0);
     private static final int CHICKEN_STAND_REACH = 2;
 
@@ -79,7 +87,6 @@ public class TutorialIslandScript extends Script
     private boolean triedLevelUp;
     private boolean hasSelectedGender;
     private int randomizationRounds;
-    private boolean penEntered;
 
     @Override
     public boolean run()
@@ -520,86 +527,136 @@ public class TutorialIslandScript extends Script
         return false;
     }
 
-    private WorldPoint gatePos()
+    private boolean isInRatPen()
     {
-        try
-        {
-            var gate = Microbot.getRs2TileObjectCache().query().withId(ObjectID.NEWBIEDOOR5_L).nearest();
-            if (gate == null)
-            {
-                gate = Microbot.getRs2TileObjectCache().query().withName("Gate").nearest();
-            }
-            if (gate != null)
-            {
-                return gate.getWorldLocation();
-            }
-        }
-        catch (Exception ex)
-        {
-            log.debug("Failed to locate the rat pen gate", ex);
-        }
-        return GATE_FALLBACK;
+        WorldPoint playerLocation = Rs2Player.getWorldLocation();
+        return playerLocation != null && RAT_PEN_AREA.contains(playerLocation);
     }
 
-    private boolean walkToGateIfNeeded()
+    private Rs2TileObjectModel ratGate()
     {
+        Rs2TileObjectModel gate = Microbot.getRs2TileObjectCache()
+                .query().withIds(ObjectID.NEWBIEDOOR5_L, ObjectID.NEWBIEDOOR5_R).nearest();
+        if (gate != null)
+        {
+            return gate;
+        }
+        return Microbot.getRs2TileObjectCache().query().withName("Gate")
+                .where(g -> {
+                    if (g == null) return false;
+                    g.getWorldLocation();
+                    return g.getWorldLocation().distanceTo(GATE_FALLBACK) <= 4;
+                })
+                .nearest();
+    }
+
+    private WorldPoint gatePos()
+    {
+        Rs2TileObjectModel gate = ratGate();
+        return gate != null ? gate.getWorldLocation() : GATE_FALLBACK;
+    }
+
+    private boolean ensureRatPen(boolean wantInside)
+    {
+        if (isInRatPen() == wantInside)
+        {
+            return true;
+        }
+
         WorldPoint gate = gatePos();
         WorldPoint playerLocation = Rs2Player.getWorldLocation();
-        if (playerLocation != null && playerLocation.distanceTo2D(gate) <= GATE_REACH)
+        if (playerLocation == null)
         {
             return false;
         }
 
-        Rs2Walker.walkTo(gate, GATE_WALK_REACH);
+        if (playerLocation.distanceTo2D(gate) > GATE_REACH)
+        {
+            Rs2Walker.walkTo(gate, GATE_WALK_REACH);
+            Rs2Player.waitForWalking();
+            return false;
+        }
+
+        Rs2TileObjectModel gateObject = ratGate();
+        if (hasAction(gateObject))
+        {
+            gateObject.click("Open");
+            sleepUntil(() -> {
+                Rs2TileObjectModel g = ratGate();
+                return !hasAction(g);
+            }, 3000);
+            Rs2Random.waitEx(300, 100);
+        }
+
+        WorldPoint target = wantInside ? RAT_PEN_INSIDE_TILE : RAT_PEN_OUTSIDE_TILE;
+        Rs2Walker.walkTo(target, 0);
         Rs2Player.waitForWalking();
-        return true;
+        return sleepUntil(() -> isInRatPen() == wantInside, 5000);
     }
 
-    private void openGate()
+    private static boolean hasAction(Rs2TileObjectModel object)
     {
-        Microbot.getRs2TileObjectCache().query().withId(ObjectID.NEWBIEDOOR5_L).interact("Open");
-        Rs2Random.waitEx(1500, 300);
+        if (object == null)
+        {
+            return false;
+        }
+
+        ObjectComposition composition = object.getObjectComposition();
+        if (composition == null || composition.getActions() == null)
+        {
+            return false;
+        }
+
+        String needle = "Open".toLowerCase(Locale.ROOT);
+        return Arrays.stream(composition.getActions())
+                .filter(Objects::nonNull)
+                .anyMatch(a -> a.toLowerCase(Locale.ROOT).contains(needle));
     }
 
     private void walkAndAttackRat()
     {
-        if (walkToGateIfNeeded())
+        if (!ensureRatPen(true))
         {
             return;
         }
 
-        if (!penEntered)
+        Actor target = Rs2Player.getInteracting();
+        if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
         {
-            openGate();
-            penEntered = true;
             return;
         }
 
         if (attackNpc(pickNpc("Giant rat"), "Attack"))
         {
-            return;
+            sleepUntil(() -> Rs2Player.getInteracting() != null || Rs2Player.isAnimating(), 2500);
         }
-        penEntered = false;
     }
 
     private void leavePen()
     {
-        if (!penEntered || walkToGateIfNeeded())
+        if (isInRatPen())
         {
-            return;
+            ensureRatPen(false);
         }
-
-        openGate();
-        penEntered = false;
     }
 
     private void attackRatAtRange()
     {
-        if (walkToGateIfNeeded())
+        if (!ensureRatPen(true))
         {
             return;
         }
-        attackNpc(pickNpc("Giant rat"), "Attack");
+
+        Actor target = Rs2Player.getInteracting();
+        if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
+        {
+            return;
+        }
+
+        if (attackNpc(pickNpc("Giant rat"), "Attack"))
+        {
+            sleepUntil(() -> Rs2Player.getInteracting() != null || Rs2Player.isAnimating(), 2500);
+        }
     }
 
     public void gettingStarted()

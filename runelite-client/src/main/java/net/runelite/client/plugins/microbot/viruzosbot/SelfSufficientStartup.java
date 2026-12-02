@@ -83,6 +83,10 @@ public class SelfSufficientStartup {
 
     private static final int COIF_ID = 1169;
 
+    private static final String BLUE_PARTYHAT_NAME = "Blue partyhat";
+
+    private static final int BLUE_PARTYHAT_ID = 1042;
+
     private static final int RANGED_HEAD_LEVEL = 20;
 
     private static final int HEAD_GEAR_BUY_PRICE = 1000;
@@ -166,11 +170,13 @@ public class SelfSufficientStartup {
 
     private static final int MAGIC_TARGET = 40;
 
-    private static final int RANGED_TARGET = 40;
+    private static final int RANGED_TARGET = 31;
 
-    private static final int DEFENCE_TARGET = 40;
+    private static final int RANGED_DEFENCE_TARGET = 20;
 
-    private static final int TOTAL_LEVEL_TARGET = 120;
+    private static final int MAGE_DEFENCE_TARGET = 30;
+
+    private static final int TOTAL_LEVEL_TARGET = 100;
 
     private static final int WATER_STRIKE_MAGIC_LEVEL = 5;
 
@@ -216,12 +222,12 @@ public class SelfSufficientStartup {
 
     private static final int[] KEEP_ITEM_IDS = new int[]{
             MIND_RUNE_ID, WATER_RUNE_ID,
-            MAGE_HEAD_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
+            MAGE_HEAD_ID, BLUE_PARTYHAT_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
     };
 
     private static final int[] RANGED_KEEP_ITEM_IDS = new int[]{
             IRON_ARROW_ID, MITHRIL_ARROW_ID,
-            LEATHER_COWL_ID, COIF_ID, 1129, 1133, 1095, 1097, 1063, 1061, 1731,
+            LEATHER_COWL_ID, COIF_ID, BLUE_PARTYHAT_ID, 1129, 1133, 1095, 1097, 1063, 1061, 1731,
             841, 843, 849, 853, 851
     };
 
@@ -335,6 +341,52 @@ public class SelfSufficientStartup {
         return Rs2Inventory.itemQuantity("Coins");
     }
 
+    private int bankedCoins() {
+        return Rs2Bank.isOpen() ? Rs2Bank.count("Coins") : 0;
+    }
+
+    private int totalCoinPurse() {
+        return coins() + bankedCoins();
+    }
+
+    private int totalTalismanCount() {
+        int total = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED) + Rs2Inventory.count(AIR_TALISMAN_ID);
+        if (Rs2Bank.isOpen()) {
+            total += Rs2Bank.count(AIR_TALISMAN_ID) + Rs2Bank.count(AIR_TALISMAN_NOTED);
+        }
+        return total;
+    }
+
+    private int totalTalismanGpValue() {
+        return totalTalismanCount() * TALISMAN_SELL_PRICE;
+    }
+
+    private int estimatedRequiredStartupCoins() {
+        int required = 0;
+        String[] names = gearNames();
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            int id = gearIds()[i];
+            if (ownsOrWears(name) || Rs2Equipment.isWearing(id))
+                continue;
+            if (Rs2Bank.isOpen() && Rs2Bank.hasItem(id))
+                continue;
+            required += gearPrice(name);
+        }
+        if (isRanged()) {
+            required += Math.max(0, IRON_ARROW_TARGET - ironArrows()) * IRON_ARROW_BUY_PRICE;
+            required += 500 * MITHRIL_ARROW_BUY_PRICE;
+        } else {
+            required += Math.max(0, MIND_RUNE_TARGET - mindRunes()) * MIND_RUNE_BUY_PRICE;
+            required += Math.max(0, WATER_RUNE_TARGET - waterRunes()) * WATER_RUNE_BUY_PRICE;
+        }
+        return required + 500;
+    }
+
+    private boolean hasEnoughTalismansForStartup() {
+        return totalCoinPurse() + totalTalismanGpValue() >= estimatedRequiredStartupCoins();
+    }
+
     public void setTrainingStyle(TrainingStyle trainingStyle) {
         this.trainingStyle = trainingStyle == null ? TrainingStyle.MAGE : trainingStyle;
     }
@@ -357,6 +409,29 @@ public class SelfSufficientStartup {
 
     private int[] gearPrices() {
         return withHead(isRanged() ? RANGED_GEAR_BUY_PRICE : GEAR_BUY_PRICE, HEAD_GEAR_BUY_PRICE);
+    }
+
+    private int defenceTarget() {
+        return isRanged() ? RANGED_DEFENCE_TARGET : MAGE_DEFENCE_TARGET;
+    }
+
+    private boolean isClanWarsReady() {
+        return isAtClanWarsArea()
+                || this.phase == Phase.TELEPORT_CLAN_WARS
+                || this.phase == Phase.WALK_TO_LOBBY
+                || (this.phase == Phase.DONE && !trainNeeded());
+    }
+
+    private boolean hasBluePartyhatInBank() {
+        return Rs2Bank.count(BLUE_PARTYHAT_ID) > 0 || Rs2Bank.hasItem(BLUE_PARTYHAT_NAME);
+    }
+
+    private boolean shouldUseBluePartyhat() {
+        return totalLevel() >= TOTAL_LEVEL_TARGET
+                && isClanWarsReady()
+                && (Rs2Equipment.isWearing(BLUE_PARTYHAT_ID)
+                    || Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)
+                    || hasBluePartyhatInBank());
     }
 
     private boolean wantsCoif() {
@@ -582,15 +657,15 @@ public class SelfSufficientStartup {
         if (!this.bankChecked) {
             this.bankChecked = true;
             this.phase = Phase.BANK_CHECK;
-            log.info("[SS] Phase set to BANK_CHECK - checking the bank for required gear and training runes before farming");
+            log.info("[SS] Phase set to BANK_CHECK - banking everything and evaluating startup needs");
             this.groundDropCount = 0;
             this.dropsSinceLastRefresh = 0;
             this.pickupRetryCount = 0;
             return;
         }
-        int talismans = Rs2Inventory.count(1438);
-        int noted = Rs2Inventory.itemQuantity(1439);
-        int coins = coins();
+        int talismans = Rs2Inventory.count(AIR_TALISMAN_ID);
+        int noted = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED);
+        int coinsNow = coins();
         boolean allGearOwned = allGearOwnedOrEquipped();
         boolean allGearEquipped = allGearEquipped();
         boolean supplies = hasTrainingSupplies();
@@ -599,15 +674,15 @@ public class SelfSufficientStartup {
         this.batchesThisRun = this.restock ? RESTOCK_BATCHES : TALISMAN_BATCHES;
         boolean fresh = this.restockFresh;
         this.restockFresh = false;
-        log.info("[SS] style={} talismans={} noted={} coins={} allGearOwned={} allGearEquipped={} supplies={} restock={}",
-                this.trainingStyle, talismans, noted, coins, allGearOwned, allGearEquipped, supplies, this.restock);
+        log.info("[SS] style={} talismans={} noted={} coins={} allGearOwned={} allGearEquipped={} supplies={} restock={} talismanGp={} req~{}",
+                this.trainingStyle, talismans, noted, coinsNow, allGearOwned, allGearEquipped, supplies, this.restock,
+                totalTalismanGpValue(), estimatedRequiredStartupCoins());
+
         if (fresh) {
-            if (noted > 0) {
+            if (noted > 0 && hasEnoughTalismansForStartup()) {
                 this.phase = Phase.WALK_TO_GE;
-            } else if (talismans >= batchTarget()) {
-                this.phase = (this.talismanBatch < this.batchesThisRun) ? Phase.BANK_NOTE_BATCH : Phase.WALK_TO_GE;
-            } else if (talismans > 0) {
-                this.phase = Phase.FARM_TALISMANS;
+            } else if (noted > 0 || talismans > 0) {
+                this.phase = talismans >= batchTarget() ? Phase.BANK_NOTE_BATCH : Phase.FARM_TALISMANS;
             } else {
                 this.phase = Phase.GO_TO_DUKE;
             }
@@ -615,18 +690,18 @@ public class SelfSufficientStartup {
             this.phase = (!this.restock && trainNeeded()) ? trainEntryPhase() : Phase.DONE;
         } else if (allGearOwned && supplies) {
             this.phase = Phase.EQUIP_GEAR;
-        } else if (allGearOwned && coins >= 40) {
+        } else if (allGearOwned && coinsNow >= 40) {
             this.phase = Phase.BUY_RUNES;
-        } else if (!allGearOwned && coins > 0) {
+        } else if (!allGearOwned && coinsNow > 0) {
             this.phase = Phase.BUY_GEAR;
-        } else if (noted > 0) {
+        } else if (noted > 0 && hasEnoughTalismansForStartup()) {
             this.phase = Phase.WALK_TO_GE;
-        } else if (talismans >= batchTarget()) {
-            this.phase = (this.talismanBatch < this.batchesThisRun) ? Phase.BANK_NOTE_BATCH : Phase.WALK_TO_GE;
-        } else if (talismans > 0) {
-            this.phase = Phase.FARM_TALISMANS;
+        } else if (noted > 0 || talismans > 0) {
+            this.phase = talismans >= batchTarget() ? Phase.BANK_NOTE_BATCH : Phase.FARM_TALISMANS;
+        } else if (!Rs2Inventory.isEmpty() || Rs2Equipment.isWearing()) {
+            this.phase = Phase.BANK_ITEMS;
         } else {
-            this.phase = this.restock ? Phase.GO_TO_DUKE : Phase.BANK_ITEMS;
+            this.phase = Phase.GO_TO_DUKE;
         }
         log.info("[SS] Phase set to {} (batch {}/{})", this.phase, this.talismanBatch, this.batchesThisRun);
         this.groundDropCount = 0;
@@ -635,7 +710,30 @@ public class SelfSufficientStartup {
     }
 
     private boolean ownsOrWears(String name) {
-        return (Rs2Inventory.hasItem(name) || Rs2Equipment.isWearing(name));
+        int id = gearIdForName(name);
+        return ownsOrWears(name, id);
+    }
+
+    private boolean ownsOrWears(String name, int id) {
+        if (Rs2Inventory.hasItem(name) || Rs2Equipment.isWearing(name))
+            return true;
+        if (id > 0 && (Rs2Inventory.hasItem(id) || Rs2Equipment.isWearing(id)))
+            return true;
+        return Rs2Bank.isOpen() && (Rs2Bank.hasItem(name) || (id > 0 && Rs2Bank.hasItem(id)));
+    }
+
+    private boolean hasGearAnywhere(String name, int id) {
+        return ownsOrWears(name, id);
+    }
+
+    private int gearIdForName(String name) {
+        String[] names = gearNames();
+        int[] ids = gearIds();
+        for (int i = 0; i < names.length; i++) {
+            if (names[i].equals(name))
+                return ids[i];
+        }
+        return -1;
     }
 
     private List<String> kit() {
@@ -657,11 +755,29 @@ public class SelfSufficientStartup {
     }
 
     private boolean allGearOwnedOrEquipped() {
-        for (String name : kit()) {
-            if (!ownsOrWears(name))
+        String[] names = gearNames();
+        int[] ids = gearIds();
+        for (int i = 0; i < names.length; i++) {
+            if (!hasGearAnywhere(names[i], ids[i]))
                 return false;
         }
         return true;
+    }
+
+    private boolean isHeadSlotItem(int id, String name) {
+        return id == MAGE_HEAD_ID || id == LEATHER_COWL_ID || id == COIF_ID || id == BLUE_PARTYHAT_ID
+                || MAGE_HEAD_NAME.equals(name) || LEATHER_COWL_NAME.equals(name)
+                || COIF_NAME.equals(name) || BLUE_PARTYHAT_NAME.equals(name);
+    }
+
+    private boolean isHeadGearSatisfied() {
+        if (shouldUseBluePartyhat()) {
+            return Rs2Equipment.isWearing(BLUE_PARTYHAT_ID);
+        }
+        if (isRanged()) {
+            return wantsCoif() ? Rs2Equipment.isWearing(COIF_ID) : Rs2Equipment.isWearing(LEATHER_COWL_ID);
+        }
+        return Rs2Equipment.isWearing(MAGE_HEAD_ID);
     }
 
     private boolean allGearEquipped() {
@@ -669,22 +785,28 @@ public class SelfSufficientStartup {
             if (!Rs2Equipment.isWearing(wantBowId()))
                 return false;
             for (String name : kit()) {
+                int id = gearIdForName(name);
                 if (isBowName(name)) continue;
+                if (isHeadSlotItem(id, name)) continue;
                 if (name.equals("Studded body") && defenceLvl() < 20) continue;
                 if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
-                if (name.equals("Leather body") && defenceLvl() >= 20 && ownsOrWears("Studded body")) continue;
-                if (name.equals("Leather chaps") && rangedLvl() >= 20 && ownsOrWears("Studded chaps")) continue;
+                if (name.equals("Leather body") && defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)) continue;
+                if (name.equals("Leather chaps") && rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)) continue;
                 if (!Rs2Equipment.isWearing(name))
                     return false;
             }
+            if (!isHeadGearSatisfied())
+                return false;
             return Rs2Equipment.isWearing(IRON_ARROW_ID)
                     || (hasWillowOrBetterBowEquipped() && Rs2Equipment.isWearing(MITHRIL_ARROW_ID));
         }
         for (String name : kit()) {
+            int id = gearIdForName(name);
+            if (isHeadSlotItem(id, name)) continue;
             if (!Rs2Equipment.isWearing(name))
                 return false;
         }
-        return true;
+        return isHeadGearSatisfied();
     }
 
     private boolean isBowName(String name) {
@@ -831,7 +953,7 @@ public class SelfSufficientStartup {
     }
 
     private void doBankCheck() {
-        log.info("[SS] BANK_CHECK: checking the bank for {} gear and training supplies", this.trainingStyle);
+        log.info("[SS] BANK_CHECK: checking bank and depositing everything for clean startup state");
         if (!Rs2Bank.isOpen()) {
             Rs2Bank.walkToBankAndUseBank();
             if (!Global.sleepUntil(Rs2Bank::isOpen, 8000)) {
@@ -847,13 +969,49 @@ public class SelfSufficientStartup {
             this.phase = Phase.DONE;
             return;
         }
+        depositEverythingToBank();
+        log.info("[SS] BANK_CHECK complete: style={} coins={} talismanGp={} required~{}",
+                this.trainingStyle, totalCoinPurse(), totalTalismanGpValue(), estimatedRequiredStartupCoins());
+        detectAndSetPhase();
+        if (Rs2Bank.isOpen() && this.phase != Phase.BANK_ITEMS && this.phase != Phase.BANK_NOTE_BATCH) {
+            Rs2Bank.closeBank();
+            Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+        }
+    }
+
+    private void depositEverythingToBank() {
+        if (!Rs2Bank.isOpen())
+            return;
         Rs2Bank.setWithdrawAsItem();
-        Global.sleep(300, 500);
-        log.info("[SS] BANK_CHECK: banking junk (keeping gear, supplies, coins and talismans)");
-        Rs2Bank.depositAllExcept(item -> isKeptItem(item.getId())
-                || item.getId() == AIR_TALISMAN_ID
-                || item.getId() == AIR_TALISMAN_NOTED);
-        Global.sleep(400, 700);
+        Global.sleep(200, 350);
+        if (Rs2Equipment.isWearing()) {
+            Rs2Bank.depositEquipment();
+            Global.sleepUntil(() -> !Rs2Equipment.isWearing(), 3000);
+        }
+        if (!Rs2Inventory.isEmpty()) {
+            Rs2Bank.depositAll();
+            Global.sleepUntil(Rs2Inventory::isEmpty, 3000);
+        }
+        log.info("[SS] BANK: deposited inventory and equipped gear");
+    }
+
+    private void withdrawTrainingKit() {
+        if (!Rs2Bank.isOpen()) {
+            Rs2Bank.walkToBankAndUseBank();
+            if (!Global.sleepUntil(Rs2Bank::isOpen, 8000))
+                return;
+        }
+        dismissBankTutorialIfPresent();
+        Rs2Bank.setWithdrawAsItem();
+        Global.sleep(200, 350);
+        if (Rs2Equipment.isWearing()) {
+            Rs2Bank.depositEquipment();
+            Global.sleepUntil(() -> !Rs2Equipment.isWearing(), 2500);
+        }
+        if (!Rs2Inventory.isEmpty()) {
+            Rs2Bank.depositAll();
+            Global.sleepUntil(Rs2Inventory::isEmpty, 3000);
+        }
 
         int[] ids = gearIds();
         String[] names = gearNames();
@@ -862,31 +1020,36 @@ public class SelfSufficientStartup {
             String name = names[i];
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id))
                 continue;
-            if (Rs2Bank.count(id) <= 0)
+            if (isBowName(name)) {
+                if (id != wantBowId())
+                    continue;
+            } else if (isRanged()) {
+                if (name.equals("Studded body") && defenceLvl() < 20) continue;
+                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
+                if (name.equals("Leather body") && defenceLvl() >= 20 && (Rs2Bank.hasItem(1133) || Rs2Equipment.isWearing(1133))) continue;
+                if (name.equals("Leather chaps") && rangedLvl() >= 20 && (Rs2Bank.hasItem(1097) || Rs2Equipment.isWearing(1097))) continue;
+            }
+            if (Rs2Bank.count(id) <= 0 && !Rs2Bank.hasItem(name))
                 continue;
-            freeInventorySpaceForBankCheck();
-            log.info("[SS] BANK_CHECK: withdrawing {} from the bank", name);
+            if (Rs2Inventory.isFull())
+                break;
+            log.info("[SS] BANK: withdrawing training gear {}", name);
             Rs2Bank.withdrawX(id, 1);
-            if (!Global.sleepUntil(() -> Rs2Inventory.hasItem(id), 3000))
-                log.warn("[SS] BANK_CHECK: {} did not arrive in the inventory", name);
+            Global.sleepUntil(() -> Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name), 2500);
         }
 
         if (isRanged()) {
-            withdrawBankRunes(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
-            withdrawBankRunes(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, IRON_ARROW_TARGET);
+            withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
+            withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, IRON_ARROW_TARGET);
         } else {
-            withdrawBankRunes(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
-            withdrawBankRunes(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
+            withdrawSupplyFromBank(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
+            withdrawSupplyFromBank(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
         }
-
-        Rs2Bank.closeBank();
-        Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
-        log.info("[SS] BANK_CHECK complete: style={} gearOwned={} gearEquipped={} supplies={}",
-                this.trainingStyle, allGearOwnedOrEquipped(), allGearEquipped(), hasTrainingSupplies());
-        detectAndSetPhase();
     }
 
-    private void withdrawBankRunes(int id, String name, int target) {
+    private void withdrawSupplyFromBank(int id, String name, int target) {
+        if (!Rs2Bank.isOpen())
+            return;
         int have = qtyOf(id, name);
         int need = target - have;
         if (need <= 0)
@@ -894,44 +1057,27 @@ public class SelfSufficientStartup {
         int bankQty = Rs2Bank.count(id);
         if (bankQty <= 0)
             return;
-        int take = Math.min(need, bankQty);
-        freeInventorySpaceForBankCheck();
-        log.info("[SS] BANK_CHECK: withdrawing {} {} from the bank (have {}, target {})", take, name, have, target);
-        Rs2Bank.withdrawX(id, take);
-        if (!Global.sleepUntil(() -> qtyOf(id, name) >= have + take, 3000))
-            log.warn("[SS] BANK_CHECK: {} did not arrive in the inventory", name);
-    }
-
-    private void freeInventorySpaceForBankCheck() {
-        if (!Rs2Inventory.isFull())
+        if (Rs2Inventory.isFull() && !Rs2Inventory.hasItem(id))
             return;
-        log.info("[SS] BANK_CHECK: inventory full - banking talismans to make room for gear/runes");
-        if (Rs2Inventory.hasItem(AIR_TALISMAN_NOTED))
-            Rs2Bank.depositAll(AIR_TALISMAN_NOTED);
-        if (Rs2Inventory.hasItem(AIR_TALISMAN_ID))
-            Rs2Bank.depositAll(AIR_TALISMAN_ID);
-        Global.sleepUntil(() -> !Rs2Inventory.isFull(), 3000);
+        int take = Math.min(need, bankQty);
+        Rs2Bank.withdrawX(id, take);
+        Global.sleepUntil(() -> qtyOf(id, name) >= have + take, 3000);
     }
 
     private void doBankItems() {
-        log.info("[SS] BANK_ITEMS: attempting to open bank");
+        log.info("[SS] BANK_ITEMS: banking everything before farming talismans");
         if (Rs2Equipment.isWearing("Wooden shield")) {
             Rs2Equipment.unEquip("Wooden shield");
             Global.sleepUntil(() -> !Rs2Equipment.isWearing("Wooden shield"), 2500);
         }
         if (!Rs2Bank.isOpen()) {
             Rs2Bank.walkToBankAndUseBank();
-            Global.sleepUntil(Rs2Bank::isOpen, 5000);
+            Global.sleepUntil(Rs2Bank::isOpen, 8000);
             if (!Rs2Bank.isOpen())
                 return;
         }
         dismissBankTutorialIfPresent();
-        log.info("[SS] Bank open, depositing everything except talismans, gear, runes and coins");
-        Rs2Bank.depositAllExcept(item -> isKeptItem(item.getId())
-                || item.getId() == AIR_TALISMAN_ID
-                || item.getId() == AIR_TALISMAN_NOTED);
-        Global.sleep(400, 700);
-        log.info("[SS] Deposit done, closing bank");
+        depositEverythingToBank();
         Rs2Bank.closeBank();
         Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
         this.phase = Phase.GO_TO_DUKE;
@@ -951,22 +1097,27 @@ public class SelfSufficientStartup {
 
     private void doFarmTalismans() {
         int target = batchTarget();
-        int invCount = Rs2Inventory.count(1438);
+        int invCount = Rs2Inventory.count(AIR_TALISMAN_ID);
+        if (Rs2Inventory.isFull() && invCount > 0 && this.groundDropCount == 0) {
+            log.info("[SS] FARM_TALISMANS: inventory full with {} unnoted talismans - banking/noting", invCount);
+            this.phase = Phase.BANK_NOTE_BATCH;
+            return;
+        }
         if (invCount + this.groundDropCount >= target && this.groundDropCount > 0) {
             log.info("[SS] FARM_TALISMANS: batch coverable (inv={} + ground={} >= target={}), final pickup", invCount, this.groundDropCount, target);
             pickupAllDropped(true);
-            int newInvCount = Rs2Inventory.count(1438);
-            if (newInvCount >= target) {
-                this.phase = (this.talismanBatch < this.batchesThisRun) ? Phase.BANK_NOTE_BATCH : Phase.WALK_TO_GE;
-                log.info("[SS] FARM_TALISMANS: batch fully held ({} in inv), moving on", newInvCount);
+            int newInvCount = Rs2Inventory.count(AIR_TALISMAN_ID);
+            if (newInvCount >= target || (Rs2Inventory.isFull() && newInvCount > 0)) {
+                this.phase = Phase.BANK_NOTE_BATCH;
+                log.info("[SS] FARM_TALISMANS: {} talismans ready for bank/noting", newInvCount);
             } else {
                 log.info("[SS] FARM_TALISMANS: final pickup partial (inv={} groundLeft={}), will retry next tick", newInvCount, this.groundDropCount);
             }
             return;
         }
-        if (invCount + this.groundDropCount >= target && invCount >= target) {
-            this.phase = (this.talismanBatch < this.batchesThisRun) ? Phase.BANK_NOTE_BATCH : Phase.WALK_TO_GE;
-            log.info("[SS] FARM_TALISMANS: inventory already holds full batch ({}), moving on", invCount);
+        if (invCount >= target || (Rs2Inventory.isFull() && invCount > 0)) {
+            this.phase = Phase.BANK_NOTE_BATCH;
+            log.info("[SS] FARM_TALISMANS: inventory holds {} talismans, moving to BANK_NOTE_BATCH", invCount);
             return;
         }
         if (this.dropsSinceLastRefresh >= 4) {
@@ -974,12 +1125,12 @@ public class SelfSufficientStartup {
             pickupAllDropped(false);
             return;
         }
-        if (Rs2Inventory.hasItem(1438)) {
+        if (Rs2Inventory.hasItem(AIR_TALISMAN_ID)) {
             Rs2Walker.walkTo(DROP_TILE);
             Global.sleepUntil(() -> DROP_TILE.equals(Rs2Player.getWorldLocation()), 3000);
-            int before = Rs2Inventory.count(1438);
-            Rs2Inventory.drop(1438);
-            boolean dropped = Global.sleepUntil(() -> (Rs2Inventory.count(1438) < before), 2000);
+            int before = Rs2Inventory.count(AIR_TALISMAN_ID);
+            Rs2Inventory.drop(AIR_TALISMAN_ID);
+            boolean dropped = Global.sleepUntil(() -> (Rs2Inventory.count(AIR_TALISMAN_ID) < before), 2000);
             if (dropped) {
                 this.groundDropCount++;
                 this.dropsSinceLastRefresh++;
@@ -1102,28 +1253,29 @@ public class SelfSufficientStartup {
         if (!Rs2Bank.setWithdrawAsNote())
             return false;
         if (!Rs2Inventory.isEmpty()) {
-            log.info("[SS] BANK_NOTE_BATCH: clicking Deposit inventory widget");
+            log.info("[SS] BANK_NOTE_BATCH: depositing inventory");
             if (!Rs2Bank.depositAll()) {
-                log.warn("[SS] BANK_NOTE_BATCH: Deposit inventory widget failed");
+                log.warn("[SS] BANK_NOTE_BATCH: deposit all failed");
                 return false;
             }
             if (!Global.sleepUntil(Rs2Inventory::isEmpty, 3000)) {
-                log.warn("[SS] BANK_NOTE_BATCH: inventory not empty after Deposit inventory click");
+                log.warn("[SS] BANK_NOTE_BATCH: inventory not empty after deposit");
                 return false;
             }
         }
-        if (!Rs2Bank.withdrawAll(AIR_TALISMAN_ID)) {
-            log.warn("[SS] BANK_NOTE_BATCH: could not withdraw air talismans from the bank");
+        int unnotedInBank = Rs2Bank.count(AIR_TALISMAN_ID);
+        if (unnotedInBank > 0 && !Rs2Bank.withdrawAll(AIR_TALISMAN_ID)) {
+            log.warn("[SS] BANK_NOTE_BATCH: could not withdraw unnoted air talismans");
             return false;
         }
-        return Global.sleepUntil(() -> Rs2Inventory.hasItem(AIR_TALISMAN_NOTED)
-                || Rs2Inventory.hasItem(AIR_TALISMAN_ID), 3000);
+        return Global.sleepUntil(() -> !Rs2Bank.isOpen() || Rs2Inventory.hasItem(AIR_TALISMAN_NOTED)
+                || Rs2Inventory.hasItem(AIR_TALISMAN_ID) || Rs2Bank.count(AIR_TALISMAN_ID) == 0, 3000);
     }
 
     private void doBankNoteBatch() {
         if (!Rs2Bank.isOpen()) {
             Rs2Bank.walkToBankAndUseBank();
-            Global.sleepUntil(Rs2Bank::isOpen, 5000);
+            Global.sleepUntil(Rs2Bank::isOpen, 8000);
             if (!Rs2Bank.isOpen())
                 return;
         }
@@ -1132,31 +1284,61 @@ public class SelfSufficientStartup {
         for (int attempt = 1; attempt <= 5 && !noted; attempt++) {
             if (!Rs2Bank.isOpen()) {
                 Rs2Bank.walkToBankAndUseBank();
-                Global.sleepUntil(Rs2Bank::isOpen, 5000);
+                Global.sleepUntil(Rs2Bank::isOpen, 8000);
                 if (!Rs2Bank.isOpen())
                     continue;
             }
             boolean banked = depositAllKeepingTalismans();
-            noted = banked && Rs2Inventory.hasItem(AIR_TALISMAN_NOTED) && !Rs2Inventory.hasItem(AIR_TALISMAN_ID);
-            log.info("[SS] BANK_NOTE_BATCH attempt {}: unnoted={} noted={} ok={}", attempt,
-                    Rs2Inventory.count(AIR_TALISMAN_ID), Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED), noted);
+            noted = banked && !Rs2Inventory.hasItem(AIR_TALISMAN_ID)
+                    && (Rs2Inventory.hasItem(AIR_TALISMAN_NOTED) || Rs2Bank.count(AIR_TALISMAN_ID) == 0);
+            log.info("[SS] BANK_NOTE_BATCH attempt {}: invUnnoted={} invNoted={} bankUnnoted={} ok={}", attempt,
+                    Rs2Inventory.count(AIR_TALISMAN_ID), Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED),
+                    Rs2Bank.count(AIR_TALISMAN_ID), noted);
         }
         if (!noted) {
             log.warn("[SS] BANK_NOTE_BATCH failed - retrying next tick");
             return;
         }
-        Rs2Bank.closeBank();
-        Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
-        if (this.talismanBatch < this.batchesThisRun) {
+
+        int bankUnnoted = Rs2Bank.count(AIR_TALISMAN_ID);
+        int bankNoted = Rs2Bank.count(AIR_TALISMAN_NOTED);
+        int invNoted = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED);
+        int total = bankUnnoted + bankNoted + invNoted;
+        int required = estimatedRequiredStartupCoins();
+        long value = (long) total * TALISMAN_SELL_PRICE + totalCoinPurse();
+        log.info("[SS] BANK_NOTE_BATCH: totalTalismans={} value={} required~={} bankUnnoted={} bankNoted={} invNoted={}",
+                total, value, required, bankUnnoted, bankNoted, invNoted);
+
+        if (this.farm || value < required) {
+            Rs2Bank.closeBank();
+            Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
             this.talismanBatch++;
             this.groundDropCount = 0;
             this.dropsSinceLastRefresh = 0;
             this.pickupRetryCount = 0;
             this.phase = Phase.GO_TO_DUKE;
-            log.info("[SS] BANK_NOTE_BATCH complete, starting batch {}/{}, moving to GO_TO_DUKE", this.talismanBatch, this.batchesThisRun);
-        } else {
+            if (!this.farm) {
+                log.info("[SS] BANK_NOTE_BATCH: not enough talisman value yet ({} < {}), farming more", value, required);
+            } else {
+                log.info("[SS] BANK_NOTE_BATCH: farm mode - continuing talisman farming");
+            }
+            return;
+        }
+
+        if (invNoted <= 0 && bankNoted > 0) {
+            Rs2Bank.withdrawAll(AIR_TALISMAN_NOTED);
+            Global.sleepUntil(() -> Rs2Inventory.hasItem(AIR_TALISMAN_NOTED), 3000);
+            invNoted = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED);
+        }
+        Rs2Bank.closeBank();
+        Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+
+        if (invNoted > 0) {
             this.phase = Phase.WALK_TO_GE;
-            log.info("[SS] BANK_NOTE_BATCH complete, moving to WALK_TO_GE");
+            log.info("[SS] BANK_NOTE_BATCH complete, moving to WALK_TO_GE with {} noted talismans", invNoted);
+        } else {
+            this.phase = Phase.GO_TO_DUKE;
+            log.warn("[SS] BANK_NOTE_BATCH: no noted talismans available after noting, resuming farming");
         }
     }
 
@@ -1232,6 +1414,7 @@ public class SelfSufficientStartup {
         Global.sleep(800, 1200);
         if ((openTalismanSellPrice() > 0 || !Rs2Inventory.hasItem("Coins")) && !Rs2Inventory.hasItem("Coins"))
             return;
+
         if (this.endgame) {
             if (geBuyActive(MIND_RUNE_ID) || endgameRuneShortfall() <= 0 || coins() >= endgameRuneCost()) {
                 this.phase = Phase.BUY_RUNES;
@@ -1243,6 +1426,21 @@ public class SelfSufficientStartup {
             }
             return;
         }
+
+        int required = estimatedRequiredStartupCoins();
+        if (coins() < required && !this.restock) {
+            log.info("[SS] SELL_TALISMANS: coins {} below required ~{} - farming more talismans", coins(), required);
+            Rs2GrandExchange.closeExchange();
+            Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
+            this.talismanBatch = 1;
+            this.batchesThisRun = TALISMAN_BATCHES;
+            this.groundDropCount = 0;
+            this.dropsSinceLastRefresh = 0;
+            this.pickupRetryCount = 0;
+            this.phase = Phase.GO_TO_DUKE;
+            return;
+        }
+
         this.phase = (this.restock && allGearOwnedOrEquipped()) ? Phase.BUY_RUNES : Phase.BUY_GEAR;
         log.info("[SS] SELL_TALISMANS complete ({} coins), moving to {}", coins(), this.phase);
     }
@@ -1534,6 +1732,21 @@ public class SelfSufficientStartup {
     }
 
     private void doEquipGear() {
+        if (!Rs2Bank.isOpen() && !allGearEquipped()) {
+            if (Rs2Bank.walkToBankAndUseBank()) {
+                Global.sleepUntil(Rs2Bank::isOpen, 8000);
+            }
+            if (!Rs2Bank.isOpen()) {
+                log.warn("[SS] EQUIP_GEAR: bank not open, retrying next tick");
+                return;
+            }
+        }
+        if (Rs2Bank.isOpen()) {
+            withdrawTrainingKit();
+            Rs2Bank.closeBank();
+            Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+        }
+
         if (isRanged()) {
             int bow = wantBowId();
             if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
@@ -1542,15 +1755,29 @@ public class SelfSufficientStartup {
                 return;
             }
             for (String name : kit()) {
-                if (isBowName(name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
+                int id = gearIdForName(name);
+                if (isBowName(name) || isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
                     continue;
                 if (name.equals("Studded body") && defenceLvl() < 20) continue;
                 if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
-                if (name.equals("Leather body") && defenceLvl() >= 20 && ownsOrWears("Studded body")) continue;
-                if (name.equals("Leather chaps") && rangedLvl() >= 20 && ownsOrWears("Studded chaps")) continue;
+                if (name.equals("Leather body") && defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)) continue;
+                if (name.equals("Leather chaps") && rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)) continue;
                 Rs2Inventory.wear(name);
                 Global.sleep(400, 700);
                 return;
+            }
+            if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID) && Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)) {
+                Rs2Inventory.wear(BLUE_PARTYHAT_ID);
+                Global.sleep(400, 700);
+                return;
+            }
+            if (!shouldUseBluePartyhat()) {
+                int headId = wantsCoif() ? COIF_ID : LEATHER_COWL_ID;
+                if (!Rs2Equipment.isWearing(headId) && Rs2Inventory.hasItem(headId)) {
+                    Rs2Inventory.wear(headId);
+                    Global.sleep(400, 700);
+                    return;
+                }
             }
             if (equipAmmoIfNeeded())
                 return;
@@ -1561,13 +1788,25 @@ public class SelfSufficientStartup {
                 return;
             }
             for (String name : kit()) {
-                if (Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
+                int id = gearIdForName(name);
+                if (isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
                     continue;
                 Rs2Inventory.wear(name);
                 Global.sleep(400, 700);
                 return;
             }
+            if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID) && Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)) {
+                Rs2Inventory.wear(BLUE_PARTYHAT_ID);
+                Global.sleep(400, 700);
+                return;
+            }
+            if (!shouldUseBluePartyhat() && !Rs2Equipment.isWearing(MAGE_HEAD_ID) && Rs2Inventory.hasItem(MAGE_HEAD_ID)) {
+                Rs2Inventory.wear(MAGE_HEAD_ID);
+                Global.sleep(400, 700);
+                return;
+            }
         }
+
         boolean wasRestock = this.restock;
         boolean returnToClanWars = this.returnToClanWarsAfterRestock;
         boolean resumeTraining = this.resumeTrainingAfterRestock;
@@ -1583,15 +1822,20 @@ public class SelfSufficientStartup {
             beginRestock(true);
             return;
         }
+        if (!isRanged() && !hasTrainingSupplies()) {
+            log.info("[SS] EQUIP_GEAR complete, out of runes - restocking for training");
+            beginRestock(true);
+            return;
+        }
         if ((!wasRestock || resumeTraining) && trainNeeded()) {
             this.tpTries = 0;
             this.phase = trainEntryPhase();
             if (isRanged())
                 log.info("[SS] EQUIP_GEAR complete - training next (Ranged {}/{}, Defence {}/{})",
-                        rangedLvl(), RANGED_TARGET, defenceLvl(), DEFENCE_TARGET);
+                        rangedLvl(), RANGED_TARGET, defenceLvl(), defenceTarget());
             else
                 log.info("[SS] EQUIP_GEAR complete - training next (Magic {}/{}, Defence {}/{})",
-                        magicLvl(), MAGIC_TARGET, defenceLvl(), DEFENCE_TARGET);
+                        magicLvl(), MAGIC_TARGET, defenceLvl(), defenceTarget());
             return;
         }
         if (returnToClanWars && !resumeTraining) {
@@ -1716,8 +1960,8 @@ public class SelfSufficientStartup {
         if (totalLevel() <= TOTAL_LEVEL_TARGET)
             return true;
         if (isRanged())
-            return rangedLvl() < RANGED_TARGET || defenceLvl() < DEFENCE_TARGET;
-        return magicLvl() < MAGIC_TARGET || defenceLvl() < DEFENCE_TARGET;
+            return rangedLvl() < RANGED_TARGET || defenceLvl() < defenceTarget();
+        return magicLvl() < MAGIC_TARGET || defenceLvl() < defenceTarget();
     }
 
     private int totalLevel() {
@@ -1808,7 +2052,7 @@ public class SelfSufficientStartup {
     private void ensureAutoCast() {
         if (mindRunes() <= 0)
             return;
-        final boolean defensive = defenceLvl() < DEFENCE_TARGET;
+        final boolean defensive = defenceLvl() < defenceTarget();
         Rs2CombatSpells want = desiredAutoCastSpell();
         final int wantedDefensive = defensive ? DEFENSIVE_CASTING_ON : 0;
         if (Rs2Magic.getCurrentAutoCastSpell() == want
@@ -1837,15 +2081,6 @@ public class SelfSufficientStartup {
         return Rs2CombatSpells.WIND_STRIKE;
     }
 
-    /**
-     * Stops training and waits out a break when hitpoints get dangerously low.
-     * <p>
-     * The break is entered at {@link #HP_BREAK_ENTER} HP, retreats out of the cow pen so the
-     * cows cannot keep hitting us, and only ends once hitpoints are back above
-     * {@link #HP_BREAK_RESUME_PERCENT}% of the real level.
-     *
-     * @return true while the break is active, meaning the caller must skip training this tick
-     */
     private boolean handleLowHealthBreak() {
         int hp = Rs2Player.getBoostedSkillLevel(Skill.HITPOINTS);
         double healthPercent = Rs2Player.getHealthPercentage();

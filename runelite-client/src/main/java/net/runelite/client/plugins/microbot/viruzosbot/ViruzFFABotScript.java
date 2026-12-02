@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.30";
+	static final String VERSION = "1.0.32";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -2336,26 +2336,88 @@ public class ViruzFFABotScript extends Script
 	private void beginDragMode(Rs2PlayerModel target, WorldPoint localTile) {
 		WorldPoint targetTile = target.getWorldLocation();
 		if (targetTile == null) return;
+		beginDragMode(target, localTile, targetTile.getX() < DRAG_HOME.getX(), false);
+	}
+
+	private void beginDragFromAttacker(Rs2PlayerModel attacker, WorldPoint localTile) {
+		WorldPoint attackerTile = attacker.getWorldLocation();
+		if (attackerTile == null) return;
+		boolean dragWest = chooseWestDrag(localTile.getX(), attackerTile.getX());
+		beginDragMode(attacker, localTile, dragWest, true);
+	}
+
+	private boolean chooseWestDrag(int localX, int targetX) {
+		boolean west = targetX > localX;
+		if (targetX == localX) {
+			west = localX > DRAG_HOME.getX();
+		}
+		int westRoom = localX - DRAG_WEST.getX();
+		int eastRoom = DRAG_EAST.getX() - localX;
+		if (west && westRoom <= DRAG_SUCCESS_EDGE_DISTANCE + 3) {
+			west = false;
+		} else if (!west && eastRoom <= DRAG_SUCCESS_EDGE_DISTANCE + 3) {
+			west = true;
+		}
+		return west;
+	}
+
+	private void beginDragMode(Rs2PlayerModel target, WorldPoint localTile, boolean dragWest, boolean skipPrePosition) {
+		WorldPoint targetTile = target.getWorldLocation();
+		if (targetTile == null) return;
 		resetDragMode();
 
 		this.dragTargetKey = normalizeActorName(target.getName());
-		this.dragWest = targetTile.getX() < DRAG_HOME.getX();
+		this.dragWest = dragWest;
 		this.dragStartTargetX = targetTile.getX();
 		this.dragRowY = Math.max(DRAG_ROW_MIN_Y, Math.min(targetTile.getY(), DRAG_ROW_MAX_Y));
 		this.dragStartedAtMs = System.currentTimeMillis();
-		this.dragPhase = DragPhase.PRE_POSITION;
+		this.dragPhase = skipPrePosition ? DragPhase.ATTACK : DragPhase.PRE_POSITION;
 
-		String direction = this.dragWest ? "west" : "east";
-		this.status = "Drag-Mode: positioning to drag " + target.getName() + " " + direction;
-		this.log("Drag-Mode: engaging " + target.getName() + " (" + direction + ") from " + localTile);
-		sendDiscordEmbed("Drag-Mode: dragging **" + target.getName() + "** " + direction);
+		String direction = dragWest ? "west" : "east";
+		if (skipPrePosition) {
+			this.status = "Drag-Mode: " + target.getName() + " attacked us - dragging " + direction;
+			this.log("Drag-Mode: " + target.getName() + " attacked us, dragging " + direction + " without pre-positioning");
+			sendDiscordEmbed("Drag-Mode: **" + target.getName() + "** attacked us - dragging " + direction);
+		} else {
+			this.status = "Drag-Mode: positioning to drag " + target.getName() + " " + direction;
+			this.log("Drag-Mode: engaging " + target.getName() + " (" + direction + ") from " + localTile);
+			sendDiscordEmbed("Drag-Mode: dragging **" + target.getName() + "** " + direction);
+		}
+	}
+
+	private boolean tryStartDragFromAttacker() {
+		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
+		if (!playerExists(local)) return false;
+		WorldPoint localTile = local.getWorldLocation();
+		if (localTile == null || isInDragRow(localTile) || this.SAFE_ZONE.contains(localTile)) return false;
+
+		Player attacker = getCharacterInteractingWithMe();
+		if (!playerExists(attacker) || attacker.getName() == null) return false;
+		String key = normalizeActorName(attacker.getName());
+		if (key.isEmpty()) return false;
+		if (this.clanMembers.contains(key) || this.bluePhatNames.contains(key)) return false;
+
+		Long cooldownUntil = this.targetCooldownUntilMs.get(key);
+		if (cooldownUntil != null && System.currentTimeMillis() < cooldownUntil) return false;
+
+		Rs2PlayerModel attackerModel = new Rs2PlayerModel(attacker);
+		WorldPoint attackerTile = attackerModel.getWorldLocation();
+		if (attackerTile == null || isInDragRow(attackerTile)) return false;
+
+		this.log("Drag-Mode: " + attacker.getName() + " attacked us at " + attackerTile + " (us: " + localTile + ")");
+		beginDragFromAttacker(attackerModel, localTile);
+		return true;
 	}
 
 	private boolean handleDragMode() {
-		if (this.dragPhase == DragPhase.NONE) return false;
 		if (!this.dragModeEnabled) {
-			resetDragMode();
+			if (this.dragPhase != DragPhase.NONE) {
+				resetDragMode();
+			}
 			return false;
+		}
+		if (this.dragPhase == DragPhase.NONE) {
+			return tryStartDragFromAttacker();
 		}
 
 		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
@@ -2442,6 +2504,10 @@ public class ViruzFFABotScript extends Script
 	private void tickDragAttack(Rs2PlayerModel target, Rs2PlayerModel local) {
 		long now = System.currentTimeMillis();
 		if (this.dragLastAttackAtMs > 0L && now - this.dragLastAttackAtMs < DRAG_ATTACK_RETRY_DELAY_MS) {
+			return;
+		}
+		if (this.dragStartedAtMs > 0L && now - this.dragStartedAtMs > DRAG_ATTACK_TIMEOUT_MS * 2) {
+			abortDragMode("attack not landing on " + target.getName());
 			return;
 		}
 		this.dragLastAttackAtMs = now;
