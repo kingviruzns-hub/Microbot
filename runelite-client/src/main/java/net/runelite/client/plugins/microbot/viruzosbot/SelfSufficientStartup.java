@@ -2438,15 +2438,9 @@ public class SelfSufficientStartup {
             log.warn("[SS] TELEPORT_CLAN_WARS: could not open the grouping/chat tab");
             return false;
         }
-        Widget groupingBtn = Rs2Widget.getWidget(GROUPING_BUTTON_COMPONENT_ID);
-        if (groupingBtn == null)
-            return false;
-        if (!Arrays.equals(groupingBtn.getOnOpListener(), GROUPING_SELECTED_OP)) {
-            Rs2Widget.clickWidget(groupingBtn);
-            if (!Global.sleepUntil(() -> {
-                Widget b = Rs2Widget.getWidget(GROUPING_BUTTON_COMPONENT_ID);
-                return b != null && Arrays.equals(b.getOnOpListener(), GROUPING_SELECTED_OP);
-            }, 2000)) {
+        if (!groupingTabSelected()) {
+            Rs2Widget.clickWidget(GROUPING_BUTTON_COMPONENT_ID);
+            if (!Global.sleepUntil(this::groupingTabSelected, 2000)) {
                 log.warn("[SS] TELEPORT_CLAN_WARS: grouping tab did not activate");
                 return false;
             }
@@ -2455,10 +2449,10 @@ public class SelfSufficientStartup {
             if (!minigameDropdownOpen()) {
                 if (canActOnMinigameList())
                     return false;
-                Widget dropdownBtn = Rs2Widget.getWidget(DROPDOWN_BUTTON_COMPONENT_ID);
-                if (dropdownBtn == null)
+                if (!Rs2Widget.clickWidget(DROPDOWN_BUTTON_COMPONENT_ID)) {
+                    log.warn("[SS] TELEPORT_CLAN_WARS: could not click the minigame dropdown");
                     return false;
-                Rs2Widget.clickWidget(dropdownBtn);
+                }
                 if (!Global.sleepUntil(this::minigameDropdownOpen, 2000)) {
                     log.warn("[SS] TELEPORT_CLAN_WARS: minigame dropdown did not open");
                     return false;
@@ -2468,24 +2462,20 @@ public class SelfSufficientStartup {
                 log.warn("[SS] TELEPORT_CLAN_WARS: '{}' did not appear in the minigame list", CLAN_WARS_MINIGAME);
                 return false;
             }
-            Widget list = Rs2Widget.getWidget(MINIGAME_LIST);
-            Widget destinationWidget = Rs2Widget.findWidget(CLAN_WARS_MINIGAME,
-                    Arrays.asList(list == null || list.getDynamicChildren() == null
-                            ? new Widget[0] : list.getDynamicChildren()));
-            if (destinationWidget == null) {
+            int[] clanWarsEntry = clanWarsListEntry();
+            if (clanWarsEntry == null) {
                 log.warn("[SS] TELEPORT_CLAN_WARS: '{}' not found in the minigame list", CLAN_WARS_MINIGAME);
                 return false;
             }
             if (canActOnMinigameList())
                 return false;
-            assert list != null;
             NewMenuEntry entry = new NewMenuEntry()
                     .option("Select")
                     .target("")
                     .identifier(1)
                     .type(MenuAction.CC_OP)
-                    .param0(destinationWidget.getIndex())
-                    .param1(list.getId())
+                    .param0(clanWarsEntry[0])
+                    .param1(clanWarsEntry[1])
                     .forceLeftClick(false);
             Microbot.doInvoke(entry, new Rectangle(1, 1));
             if (!Global.sleepUntil(this::clanWarsSelected, 2000)) {
@@ -2493,10 +2483,10 @@ public class SelfSufficientStartup {
                 return false;
             }
         }
-        Widget teleportBtn = Rs2Widget.getWidget(MINIGAME_TELEPORT_BUTTON);
-        if (teleportBtn == null)
+        if (!Rs2Widget.clickWidget(MINIGAME_TELEPORT_BUTTON)) {
+            log.warn("[SS] TELEPORT_CLAN_WARS: teleport button is not available");
             return false;
-        Rs2Widget.clickWidget(teleportBtn);
+        }
         Global.sleepUntil(Rs2Player::isAnimating, 2000);
         Global.sleepUntil(() -> !Rs2Player.isAnimating() && !hasMinigameTeleportGraphic(), 20000);
         Rs2Tab.switchTo(InterfaceTab.INVENTORY);
@@ -2511,24 +2501,50 @@ public class SelfSufficientStartup {
         return false;
     }
 
+    private boolean groupingTabSelected() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget button = Microbot.getClient().getWidget(GROUPING_BUTTON_COMPONENT_ID);
+            return button != null && Arrays.equals(button.getOnOpListener(), GROUPING_SELECTED_OP);
+        }).orElse(false);
+    }
+
     private boolean clanWarsSelected() {
-        Widget selected = Rs2Widget.getWidget(SELECTED_MINIGAME);
-        return selected != null && CLAN_WARS_MINIGAME.equalsIgnoreCase(selected.getText());
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget selected = Microbot.getClient().getWidget(SELECTED_MINIGAME);
+            return selected != null && CLAN_WARS_MINIGAME.equalsIgnoreCase(selected.getText());
+        }).orElse(false);
     }
 
     private boolean minigameDropdownOpen() {
-        if (!Rs2Widget.isWidgetVisible(MINIGAME_LIST))
-            return false;
-        Widget list = Rs2Widget.getWidget(MINIGAME_LIST);
-        Widget[] children = list == null ? null : list.getDynamicChildren();
-        return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden());
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
+            if (list == null || list.isHidden())
+                return false;
+            Widget[] children = list.getDynamicChildren();
+            return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden());
+        }).orElse(false);
     }
 
     private boolean clanWarsListEntryVisible() {
-        Widget list = Rs2Widget.getWidget(MINIGAME_LIST);
-        Widget[] children = list == null ? null : list.getDynamicChildren();
-        return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden()
-                && CLAN_WARS_MINIGAME.equalsIgnoreCase(child.getText()));
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
+            Widget[] children = list == null ? null : list.getDynamicChildren();
+            return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden()
+                    && CLAN_WARS_MINIGAME.equalsIgnoreCase(child.getText()));
+        }).orElse(false);
+    }
+
+    private int[] clanWarsListEntry() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
+            Widget[] children = list == null ? null : list.getDynamicChildren();
+            if (children == null)
+                return null;
+            Widget destinationWidget = Rs2Widget.findWidget(CLAN_WARS_MINIGAME, Arrays.asList(children));
+            if (destinationWidget == null)
+                return null;
+            return new int[]{destinationWidget.getIndex(), list.getId()};
+        }).orElse(null);
     }
 
     private boolean hasMinigameTeleportGraphic() {
