@@ -39,6 +39,7 @@ import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
 import net.runelite.client.plugins.microbot.util.magic.Rs2CombatSpells;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
+import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.tabs.Rs2Tab;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
@@ -198,9 +199,9 @@ public class SelfSufficientStartup {
 
     private static final int DROPDOWN_BUTTON_COMPONENT_ID = 4980760; // 76.24
 
-    private static final long MINIGAME_LIST_ACTION_COOLDOWN_MS = 1200L;
-
     private static final long MINIGAME_LIST_WAIT_MS = 3000L;
+
+    private static final int CLAN_WARS_LOADOUT_MAX_TRIES = 40;
 
     private static final int MINIGAME_LIST = 4980758; // 76.22
 
@@ -305,7 +306,9 @@ public class SelfSufficientStartup {
 
     private int clanWarsTeleportTries = 0;
 
-    private long lastMinigameListActionAt = 0L;
+    private boolean clanWarsLoadoutWithdrawn = false;
+
+    private int clanWarsLoadoutTries = 0;
 
     private int lobbyWalkTries = 0;
 
@@ -552,8 +555,9 @@ public class SelfSufficientStartup {
         this.sellTries = 0;
         this.tpTries = 0;
         this.clanWarsTeleportTries = 0;
+        this.clanWarsLoadoutWithdrawn = false;
+        this.clanWarsLoadoutTries = 0;
         this.lobbyWalkTries = 0;
-        this.lastMinigameListActionAt = 0L;
         this.lastTp = 0L;
         this.noRunesSince = 0L;
         this.noAmmoSince = 0L;
@@ -1036,6 +1040,14 @@ public class SelfSufficientStartup {
             log.info("[SS] BANK: withdrawing training gear {}", name);
             Rs2Bank.withdrawX(id, 1);
             Global.sleepUntil(() -> Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name), 2500);
+        }
+
+        if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID)
+                && !Rs2Inventory.hasItem(BLUE_PARTYHAT_ID) && Rs2Bank.count(BLUE_PARTYHAT_ID) > 0
+                && !Rs2Inventory.isFull()) {
+            log.info("[SS] BANK: withdrawing the blue partyhat");
+            Rs2Bank.withdrawX(BLUE_PARTYHAT_ID, 1);
+            Global.sleepUntil(() -> Rs2Inventory.hasItem(BLUE_PARTYHAT_ID), 2500);
         }
 
         if (isRanged()) {
@@ -1747,65 +1759,8 @@ public class SelfSufficientStartup {
             Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
         }
 
-        if (isRanged()) {
-            int bow = wantBowId();
-            if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
-                Rs2Inventory.interact(bow, "Wield");
-                Global.sleep(400, 700);
-                return;
-            }
-            for (String name : kit()) {
-                int id = gearIdForName(name);
-                if (isBowName(name) || isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
-                    continue;
-                if (name.equals("Studded body") && defenceLvl() < 20) continue;
-                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
-                if (name.equals("Leather body") && defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)) continue;
-                if (name.equals("Leather chaps") && rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)) continue;
-                Rs2Inventory.wear(name);
-                Global.sleep(400, 700);
-                return;
-            }
-            if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID) && Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)) {
-                Rs2Inventory.wear(BLUE_PARTYHAT_ID);
-                Global.sleep(400, 700);
-                return;
-            }
-            if (!shouldUseBluePartyhat()) {
-                int headId = wantsCoif() ? COIF_ID : LEATHER_COWL_ID;
-                if (!Rs2Equipment.isWearing(headId) && Rs2Inventory.hasItem(headId)) {
-                    Rs2Inventory.wear(headId);
-                    Global.sleep(400, 700);
-                    return;
-                }
-            }
-            if (equipAmmoIfNeeded())
-                return;
-        } else {
-            if (!Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
-                Rs2Inventory.interact("Staff of air", "Wield");
-                Global.sleep(400, 700);
-                return;
-            }
-            for (String name : kit()) {
-                int id = gearIdForName(name);
-                if (isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
-                    continue;
-                Rs2Inventory.wear(name);
-                Global.sleep(400, 700);
-                return;
-            }
-            if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID) && Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)) {
-                Rs2Inventory.wear(BLUE_PARTYHAT_ID);
-                Global.sleep(400, 700);
-                return;
-            }
-            if (!shouldUseBluePartyhat() && !Rs2Equipment.isWearing(MAGE_HEAD_ID) && Rs2Inventory.hasItem(MAGE_HEAD_ID)) {
-                Rs2Inventory.wear(MAGE_HEAD_ID);
-                Global.sleep(400, 700);
-                return;
-            }
-        }
+        if (equipTrainingKitStep())
+            return;
 
         boolean wasRestock = this.restock;
         boolean returnToClanWars = this.returnToClanWarsAfterRestock;
@@ -1847,6 +1802,114 @@ public class SelfSufficientStartup {
         }
         this.phase = Phase.DONE;
         log.info("[SS] EQUIP_GEAR complete, self-sufficient startup DONE");
+    }
+
+    private boolean equipTrainingKitStep() {
+        if (isRanged()) {
+            int bow = wantBowId();
+            if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+                Rs2Inventory.interact(bow, "Wield");
+                Global.sleep(400, 700);
+                return true;
+            }
+            for (String name : kit()) {
+                int id = gearIdForName(name);
+                if (isBowName(name) || isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
+                    continue;
+                if (name.equals("Studded body") && defenceLvl() < 20) continue;
+                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
+                if (name.equals("Leather body") && defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)) continue;
+                if (name.equals("Leather chaps") && rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)) continue;
+                Rs2Inventory.wear(name);
+                Global.sleep(400, 700);
+                return true;
+            }
+            if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID) && Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)) {
+                Rs2Inventory.wear(BLUE_PARTYHAT_ID);
+                Global.sleep(400, 700);
+                return true;
+            }
+            if (!shouldUseBluePartyhat()) {
+                int headId = wantsCoif() ? COIF_ID : LEATHER_COWL_ID;
+                if (!Rs2Equipment.isWearing(headId) && Rs2Inventory.hasItem(headId)) {
+                    Rs2Inventory.wear(headId);
+                    Global.sleep(400, 700);
+                    return true;
+                }
+            }
+            return equipAmmoIfNeeded();
+        }
+        if (!Rs2Equipment.isWearing("Staff of air") && Rs2Inventory.hasItem("Staff of air")) {
+            Rs2Inventory.interact("Staff of air", "Wield");
+            Global.sleep(400, 700);
+            return true;
+        }
+        for (String name : kit()) {
+            int id = gearIdForName(name);
+            if (isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
+                continue;
+            Rs2Inventory.wear(name);
+            Global.sleep(400, 700);
+            return true;
+        }
+        if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID) && Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)) {
+            Rs2Inventory.wear(BLUE_PARTYHAT_ID);
+            Global.sleep(400, 700);
+            return true;
+        }
+        if (!shouldUseBluePartyhat() && !Rs2Equipment.isWearing(MAGE_HEAD_ID) && Rs2Inventory.hasItem(MAGE_HEAD_ID)) {
+            Rs2Inventory.wear(MAGE_HEAD_ID);
+            Global.sleep(400, 700);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean clanWarsLoadoutReady() {
+        return allGearEquipped() && hasTrainingSupplies();
+    }
+
+    private boolean prepareClanWarsLoadout() {
+        if (clanWarsLoadoutReady()) {
+            this.clanWarsLoadoutWithdrawn = false;
+            this.clanWarsLoadoutTries = 0;
+            return true;
+        }
+        if (this.clanWarsLoadoutTries >= CLAN_WARS_LOADOUT_MAX_TRIES) {
+            log.warn("[SS] CLAN_WARS_LOADOUT: gear/supplies still incomplete after {} attempts - continuing to Clan Wars",
+                    this.clanWarsLoadoutTries);
+            this.clanWarsLoadoutWithdrawn = false;
+            this.clanWarsLoadoutTries = 0;
+            return true;
+        }
+        this.clanWarsLoadoutTries++;
+
+        if (this.clanWarsLoadoutWithdrawn) {
+            if (equipTrainingKitStep())
+                return false;
+            if (clanWarsLoadoutReady()) {
+                this.clanWarsLoadoutWithdrawn = false;
+                this.clanWarsLoadoutTries = 0;
+                log.info("[SS] CLAN_WARS_LOADOUT: gear equipped and supplies carried - ready to teleport");
+                return true;
+            }
+            log.info("[SS] CLAN_WARS_LOADOUT: withdrawn kit is not enough - returning to the bank");
+            this.clanWarsLoadoutWithdrawn = false;
+            return false;
+        }
+
+        if (!Rs2Bank.isOpen()) {
+            log.info("[SS] CLAN_WARS_LOADOUT: withdrawing missing gear/supplies from the bank");
+            Rs2Bank.walkToBankAndUseBank();
+            Global.sleepUntil(Rs2Bank::isOpen, 8000);
+            return false;
+        }
+
+        withdrawTrainingKit();
+        Rs2Bank.closeBank();
+        Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+        this.clanWarsLoadoutWithdrawn = true;
+        return false;
     }
 
     private int finalizeTries = 0;
@@ -2364,6 +2427,10 @@ public class SelfSufficientStartup {
     }
 
     private void doTeleportClanWars() {
+        if (!prepareClanWarsLoadout()) {
+            Microbot.status = "Preparing Clan Wars loadout";
+            return;
+        }
         WorldPoint p = Rs2Player.getWorldLocation();
         if (nearClanWars(p)) {
             this.phase = Phase.WALK_TO_LOBBY;
@@ -2410,12 +2477,6 @@ public class SelfSufficientStartup {
         return nearClanWars(p) || nearLobby(p);
     }
 
-    /**
-     * Returns to the Ferox Enclave with the Clan Wars minigame teleport instead of relying on the
-     * walker, which cannot find a route from the Grand Exchange to the FFA area.
-     *
-     * @return true only if the player is observed in the Clan Wars/Ferox Enclave area afterwards
-     */
     public boolean teleportToClanWars() {
         if (nearClanWars(Rs2Player.getWorldLocation())) {
             return true;
@@ -2447,8 +2508,6 @@ public class SelfSufficientStartup {
         }
         if (!clanWarsSelected()) {
             if (!minigameDropdownOpen()) {
-                if (canActOnMinigameList())
-                    return false;
                 if (!Rs2Widget.clickWidget(DROPDOWN_BUTTON_COMPONENT_ID)) {
                     log.warn("[SS] TELEPORT_CLAN_WARS: could not click the minigame dropdown");
                     return false;
@@ -2458,27 +2517,14 @@ public class SelfSufficientStartup {
                     return false;
                 }
             }
-            if (!Global.sleepUntil(this::clanWarsListEntryVisible, (int) MINIGAME_LIST_WAIT_MS)) {
-                log.warn("[SS] TELEPORT_CLAN_WARS: '{}' did not appear in the minigame list", CLAN_WARS_MINIGAME);
+            Widget clanWarsOption = waitForClanWarsOption();
+            if (clanWarsOption == null) {
+                log.warn("[SS] TELEPORT_CLAN_WARS: '{}' did not appear in the minigame list (options: {})",
+                        CLAN_WARS_MINIGAME, minigameOptionNames());
                 return false;
             }
-            int[] clanWarsEntry = clanWarsListEntry();
-            if (clanWarsEntry == null) {
-                log.warn("[SS] TELEPORT_CLAN_WARS: '{}' not found in the minigame list", CLAN_WARS_MINIGAME);
-                return false;
-            }
-            if (canActOnMinigameList())
-                return false;
-            NewMenuEntry entry = new NewMenuEntry()
-                    .option("Select")
-                    .target("")
-                    .identifier(1)
-                    .type(MenuAction.CC_OP)
-                    .param0(clanWarsEntry[0])
-                    .param1(clanWarsEntry[1])
-                    .forceLeftClick(false);
-            Microbot.doInvoke(entry, new Rectangle(1, 1));
-            if (!Global.sleepUntil(this::clanWarsSelected, 2000)) {
+            selectMinigameOption(clanWarsOption);
+            if (!Global.sleepUntil(this::clanWarsSelected, 2500)) {
                 log.warn("[SS] TELEPORT_CLAN_WARS: '{}' was not selected", CLAN_WARS_MINIGAME);
                 return false;
             }
@@ -2493,12 +2539,129 @@ public class SelfSufficientStartup {
         return nearClanWars(Rs2Player.getWorldLocation());
     }
 
-    private boolean canActOnMinigameList() {
-        long now = System.currentTimeMillis();
-        if (now - this.lastMinigameListActionAt < MINIGAME_LIST_ACTION_COOLDOWN_MS)
-            return true;
-        this.lastMinigameListActionAt = now;
+    private Widget waitForClanWarsOption() {
+        long deadline = System.currentTimeMillis() + MINIGAME_LIST_WAIT_MS;
+        do {
+            Widget option = findClanWarsDropdownOption();
+            if (option != null)
+                return option;
+            Global.sleep(150, 250);
+        } while (System.currentTimeMillis() < deadline);
+        return null;
+    }
+
+    private void selectMinigameOption(Widget option) {
+        String text = Microbot.getClientThread().runOnClientThreadOptional(option::getText).orElse("");
+        Rectangle bounds = Microbot.getClientThread().runOnClientThreadOptional(option::getBounds).orElse(null);
+        if (bounds != null && bounds.width > 0 && bounds.height > 0) {
+            log.info("[SS] TELEPORT_CLAN_WARS: clicking '{}' at {}", text, bounds);
+            Microbot.getMouse().click(bounds);
+            if (Global.sleepUntil(this::clanWarsSelected, 2000))
+                return;
+        }
+        int index = Microbot.getClientThread().runOnClientThreadOptional(option::getIndex).orElse(-1);
+        if (index < 0)
+            return;
+        log.info("[SS] TELEPORT_CLAN_WARS: selecting '{}' with CC_OP index {}", text, index);
+        NewMenuEntry entry = new NewMenuEntry()
+                .option("Select")
+                .target("")
+                .identifier(1)
+                .type(MenuAction.CC_OP)
+                .param0(index)
+                .param1(MINIGAME_LIST)
+                .forceLeftClick(false);
+        Microbot.doInvoke(entry, bounds == null ? new Rectangle(1, 1) : bounds);
+    }
+
+    private Widget findClanWarsDropdownOption() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
+            if (list != null && !list.isHidden()) {
+                for (Widget child : minigameChildren(list)) {
+                    if (widgetContainsText(child, CLAN_WARS_MINIGAME))
+                        return child;
+                }
+            }
+            Widget grouping = Microbot.getClient().getWidget(InterfaceID.GROUPING, 0);
+            return findSelectableMinigameOption(grouping);
+        }).orElse(null);
+    }
+
+    private static Widget findSelectableMinigameOption(Widget widget) {
+        if (widget == null)
+            return null;
+        if (hasWidgetAction(widget) && widgetContainsText(widget, CLAN_WARS_MINIGAME))
+            return widget;
+        Widget[][] groups = {widget.getChildren(), widget.getDynamicChildren(), widget.getStaticChildren(), widget.getNestedChildren()};
+        for (Widget[] group : groups) {
+            if (group == null)
+                continue;
+            for (Widget child : group) {
+                Widget found = findSelectableMinigameOption(child);
+                if (found != null)
+                    return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasWidgetAction(Widget widget) {
+        String[] actions = widget.getActions();
+        if (actions == null)
+            return false;
+        for (String candidate : actions) {
+            if (candidate != null && candidate.equalsIgnoreCase("Select"))
+                return true;
+        }
         return false;
+    }
+
+    private static List<Widget> minigameChildren(Widget list) {
+        List<Widget> children = new ArrayList<>();
+        Widget[][] groups = {list.getDynamicChildren(), list.getStaticChildren(), list.getChildren(), list.getNestedChildren()};
+        for (Widget[] group : groups) {
+            if (group == null)
+                continue;
+            for (Widget child : group) {
+                if (child != null && !children.contains(child))
+                    children.add(child);
+            }
+        }
+        return children;
+    }
+
+    private static boolean widgetContainsText(Widget widget, String text) {
+        if (widget == null)
+            return false;
+        String clean = Rs2UiHelper.stripTags(widget.getText());
+        if (clean != null && clean.toLowerCase().contains(text.toLowerCase()))
+            return true;
+        Widget[][] groups = {widget.getChildren(), widget.getDynamicChildren(), widget.getStaticChildren(), widget.getNestedChildren()};
+        for (Widget[] group : groups) {
+            if (group == null)
+                continue;
+            for (Widget child : group) {
+                if (widgetContainsText(child, text))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private String minigameOptionNames() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
+            if (list == null)
+                return "none";
+            List<String> names = new ArrayList<>();
+            for (Widget child : minigameChildren(list)) {
+                String name = Rs2UiHelper.stripTags(child.getText());
+                if (name != null && !name.isEmpty() && !names.contains(name))
+                    names.add(name);
+            }
+            return names.toString();
+        }).orElse("none");
     }
 
     private boolean groupingTabSelected() {
@@ -2518,33 +2681,8 @@ public class SelfSufficientStartup {
     private boolean minigameDropdownOpen() {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
             Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
-            if (list == null || list.isHidden())
-                return false;
-            Widget[] children = list.getDynamicChildren();
-            return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden());
+            return list != null && !list.isHidden();
         }).orElse(false);
-    }
-
-    private boolean clanWarsListEntryVisible() {
-        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
-            Widget[] children = list == null ? null : list.getDynamicChildren();
-            return children != null && Arrays.stream(children).anyMatch(child -> child != null && !child.isHidden()
-                    && CLAN_WARS_MINIGAME.equalsIgnoreCase(child.getText()));
-        }).orElse(false);
-    }
-
-    private int[] clanWarsListEntry() {
-        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            Widget list = Microbot.getClient().getWidget(MINIGAME_LIST);
-            Widget[] children = list == null ? null : list.getDynamicChildren();
-            if (children == null)
-                return null;
-            Widget destinationWidget = Rs2Widget.findWidget(CLAN_WARS_MINIGAME, Arrays.asList(children));
-            if (destinationWidget == null)
-                return null;
-            return new int[]{destinationWidget.getIndex(), list.getId()};
-        }).orElse(null);
     }
 
     private boolean hasMinigameTeleportGraphic() {
