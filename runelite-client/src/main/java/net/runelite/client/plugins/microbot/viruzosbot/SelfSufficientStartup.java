@@ -347,6 +347,8 @@ public class SelfSufficientStartup {
 
     private boolean clanWarsLoadoutWithdrawn = false;
 
+    private boolean equipGearWithdrawn = false;
+
     private int clanWarsLoadoutTries = 0;
 
     private int lobbyWalkTries = 0;
@@ -612,6 +614,7 @@ public class SelfSufficientStartup {
         this.tpTries = 0;
         this.clanWarsTeleportTries = 0;
         this.clanWarsLoadoutWithdrawn = false;
+        this.equipGearWithdrawn = false;
         this.clanWarsLoadoutTries = 0;
         this.lobbyWalkTries = 0;
         this.lastTp = 0L;
@@ -754,6 +757,7 @@ public class SelfSufficientStartup {
         } else if (allGearEquipped) {
             this.phase = (!this.restock && trainNeeded()) ? trainEntryPhase() : Phase.DONE;
         } else if (allGearOwned && suppliesAvailable) {
+            this.equipGearWithdrawn = false;
             this.phase = Phase.EQUIP_GEAR;
         } else if (allGearOwned && coinsNow >= 40) {
             this.phase = Phase.BUY_RUNES;
@@ -1716,6 +1720,7 @@ public class SelfSufficientStartup {
             return;
         Rs2GrandExchange.closeExchange();
         Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
+        this.equipGearWithdrawn = false;
         this.phase = Phase.EQUIP_GEAR;
         log.info("[SS] BUY_RUNES complete (mind {}, water {}, coins left {}), moving to EQUIP_GEAR", mindRunes(), waterRunes(), coins());
     }
@@ -1751,6 +1756,7 @@ public class SelfSufficientStartup {
             return;
         Rs2GrandExchange.closeExchange();
         Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
+        this.equipGearWithdrawn = false;
         this.phase = Phase.EQUIP_GEAR;
         log.info("[SS] BUY_AMMO complete (iron {}, mithril {}, coins left {}), moving to EQUIP_GEAR",
                 ironArrows(), mithrilArrows(), coins());
@@ -1880,7 +1886,24 @@ public class SelfSufficientStartup {
     }
 
     private void doEquipGear() {
-        if (!Rs2Bank.isOpen() && !allGearEquipped()) {
+        if (this.equipGearWithdrawn) {
+            if (equipTrainingKitStep())
+                return;
+            if (allGearEquipped()) {
+                this.equipGearWithdrawn = false;
+                finishEquipGear();
+                return;
+            }
+            log.info("[SS] EQUIP_GEAR: nothing left to equip from inventory - returning to the bank");
+            this.equipGearWithdrawn = false;
+        }
+
+        if (allGearEquipped()) {
+            finishEquipGear();
+            return;
+        }
+
+        if (!Rs2Bank.isOpen()) {
             if (Rs2Bank.walkToBankAndUseBank()) {
                 Global.sleepUntil(Rs2Bank::isOpen, 8000);
             }
@@ -1893,11 +1916,11 @@ public class SelfSufficientStartup {
             withdrawTrainingKit();
             Rs2Bank.closeBank();
             Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+            this.equipGearWithdrawn = true;
         }
+    }
 
-        if (equipTrainingKitStep())
-            return;
-
+    private void finishEquipGear() {
         boolean wasRestock = this.restock;
         boolean returnToClanWars = this.returnToClanWarsAfterRestock;
         boolean resumeTraining = this.resumeTrainingAfterRestock;
