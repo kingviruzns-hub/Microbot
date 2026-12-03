@@ -38,6 +38,7 @@ import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
 import net.runelite.client.plugins.microbot.util.magic.Rs2CombatSpells;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
+import net.runelite.client.plugins.microbot.util.magic.Rs2Spells;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
@@ -145,9 +146,27 @@ public class SelfSufficientStartup {
 
     private static final int WATER_RUNE_ID = 555;
 
+    private static final int CHAOS_RUNE_ID = 562;
+
+    private static final int DEATH_RUNE_ID = 560;
+
+    private static final int LAW_RUNE_ID = 563;
+
+    private static final int RUNE_MED_HELM_ID = 1147;
+
+    private static final int TELEGRAB_LOOT_DISTANCE = 10;
+
+    private static final int DEATH_RUNE_TELEGRAB_MIN_QTY = 30;
+
+    private static final long TELEGRAB_FAIL_BACKOFF_MS = 15000L;
+
     private static final String MIND_RUNE_NAME = "Mind rune";
 
     private static final String WATER_RUNE_NAME = "Water rune";
+
+    private static final String CHAOS_RUNE_NAME = "Chaos rune";
+
+    private static final String LAW_RUNE_NAME = "Law rune";
 
     private static final int MIND_RUNE_TARGET = 6000;
 
@@ -156,6 +175,10 @@ public class SelfSufficientStartup {
     private static final int ENDGAME_COIN_BUFFER = 2000;
 
     private static final int WATER_RUNE_TARGET = 3000;
+
+    private static final int CHAOS_RUNE_TARGET = 500;
+
+    private static final int LAW_RUNE_TARGET = 50;
 
     private static final int MIND_RUNE_BUY_PRICE = 4;
 
@@ -181,9 +204,19 @@ public class SelfSufficientStartup {
 
     private static final int WATER_STRIKE_MAGIC_LEVEL = 5;
 
+    private static final int WATER_BOLT_MAGIC_LEVEL = 23;
+
+    private static final int TELEKINETIC_GRAB_MAGIC_LEVEL = 33;
+
     private static final int DEFENSIVE_CASTING_ON = 1;
 
     private static final int TALISMAN_SELL_PRICE = 130;
+
+    private static final int TALISMAN_SELL_STEP = 3;
+
+    private static final int TALISMAN_SELL_MIN_PRICE = 1;
+
+    private static final long TALISMAN_SELL_WAIT_MS = 15000L;
 
     private static final WorldPoint CLAN_WARS_TILE = new WorldPoint(3150, 3635, 0);
 
@@ -222,7 +255,7 @@ public class SelfSufficientStartup {
     private static final int PICKUP_MAX_FAILED_PASSES = 3;
 
     private static final int[] KEEP_ITEM_IDS = new int[]{
-            MIND_RUNE_ID, WATER_RUNE_ID,
+            MIND_RUNE_ID, WATER_RUNE_ID, CHAOS_RUNE_ID, DEATH_RUNE_ID, LAW_RUNE_ID, RUNE_MED_HELM_ID,
             MAGE_HEAD_ID, BLUE_PARTYHAT_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
     };
 
@@ -273,6 +306,12 @@ public class SelfSufficientStartup {
     private TrainingStyle trainingStyle = TrainingStyle.MAGE;
 
     private int batchesThisRun = 3;
+
+    private int talismanSellPrice = TALISMAN_SELL_PRICE;
+
+    private long talismanSellOfferAt = 0L;
+
+    private int talismanSoldQty = 0;
 
     private boolean restockFresh = false;
 
@@ -486,7 +525,25 @@ public class SelfSufficientStartup {
     }
 
     private boolean hasTrainingSupplies() {
-        return isRanged() ? hasAmmo() : mindRunes() > 0;
+        return isRanged() ? hasAmmo() : hasMageSupplies();
+    }
+
+    private boolean hasMageSupplies() {
+        return mindRunes() > 0;
+    }
+
+    private boolean hasCombatRunes() {
+        return Rs2Magic.canCast(Rs2CombatSpells.WATER_BOLT)
+                || Rs2Magic.canCast(Rs2CombatSpells.WATER_STRIKE)
+                || Rs2Magic.canCast(Rs2CombatSpells.WIND_STRIKE);
+    }
+
+    private boolean hasSuppliesInBank() {
+        if (!Rs2Bank.isOpen())
+            return false;
+        if (isRanged())
+            return Rs2Bank.count(IRON_ARROW_ID) > 0 || Rs2Bank.count(MITHRIL_ARROW_ID) > 0;
+        return Rs2Bank.count(MIND_RUNE_ID) > 0;
     }
 
     private int wantBowId() {
@@ -552,7 +609,6 @@ public class SelfSufficientStartup {
         this.bankChecked = false;
         this.finalizeTries = 0;
         this.batchesThisRun = TALISMAN_BATCHES;
-        this.sellTries = 0;
         this.tpTries = 0;
         this.clanWarsTeleportTries = 0;
         this.clanWarsLoadoutWithdrawn = false;
@@ -566,7 +622,9 @@ public class SelfSufficientStartup {
         this.hpBreak = false;
         this.hpBreakSince = 0L;
         this.lastAutoCastAt = 0L;
+        this.autoCastRejectSpell = null;
         this.autoCastRejectLevel = -1;
+        this.telegrabRetryAt = 0L;
         resetMarketState();
     }
 
@@ -638,7 +696,6 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
-        this.sellTries = 0;
         resetMarketState();
         this.phase = Phase.GO_TO_DUKE;
         log.info("[SS] FARM cycle restarted - moving to GO_TO_DUKE");
@@ -655,6 +712,9 @@ public class SelfSufficientStartup {
         this.gearOfferAt.clear();
         this.gearOfferPlaced.clear();
         this.gearGaveUp.clear();
+        this.talismanSellPrice = TALISMAN_SELL_PRICE;
+        this.talismanSellOfferAt = 0L;
+        this.talismanSoldQty = 0;
     }
 
     public void detectAndSetPhase() {
@@ -673,14 +733,15 @@ public class SelfSufficientStartup {
         boolean allGearOwned = allGearOwnedOrEquipped();
         boolean allGearEquipped = allGearEquipped();
         boolean supplies = hasTrainingSupplies();
+        boolean suppliesAvailable = supplies || hasSuppliesInBank();
         if (!this.restock)
-            this.restock = (allGearOwned && !supplies);
+            this.restock = (allGearOwned && !suppliesAvailable);
         this.batchesThisRun = this.restock ? RESTOCK_BATCHES : TALISMAN_BATCHES;
         boolean fresh = this.restockFresh;
         this.restockFresh = false;
-        log.info("[SS] style={} talismans={} noted={} coins={} allGearOwned={} allGearEquipped={} supplies={} restock={} talismanGp={} req~{}",
-                this.trainingStyle, talismans, noted, coinsNow, allGearOwned, allGearEquipped, supplies, this.restock,
-                totalTalismanGpValue(), estimatedRequiredStartupCoins());
+        log.info("[SS] style={} talismans={} noted={} coins={} allGearOwned={} allGearEquipped={} supplies={} suppliesAvailable={} restock={} talismanGp={} req~{}",
+                this.trainingStyle, talismans, noted, coinsNow, allGearOwned, allGearEquipped, supplies, suppliesAvailable,
+                this.restock, totalTalismanGpValue(), estimatedRequiredStartupCoins());
 
         if (fresh) {
             if (noted > 0 && hasEnoughTalismansForStartup()) {
@@ -692,7 +753,7 @@ public class SelfSufficientStartup {
             }
         } else if (allGearEquipped) {
             this.phase = (!this.restock && trainNeeded()) ? trainEntryPhase() : Phase.DONE;
-        } else if (allGearOwned && supplies) {
+        } else if (allGearOwned && suppliesAvailable) {
             this.phase = Phase.EQUIP_GEAR;
         } else if (allGearOwned && coinsNow >= 40) {
             this.phase = Phase.BUY_RUNES;
@@ -977,7 +1038,8 @@ public class SelfSufficientStartup {
         log.info("[SS] BANK_CHECK complete: style={} coins={} talismanGp={} required~{}",
                 this.trainingStyle, totalCoinPurse(), totalTalismanGpValue(), estimatedRequiredStartupCoins());
         detectAndSetPhase();
-        if (Rs2Bank.isOpen() && this.phase != Phase.BANK_ITEMS && this.phase != Phase.BANK_NOTE_BATCH) {
+        if (Rs2Bank.isOpen() && this.phase != Phase.BANK_ITEMS && this.phase != Phase.BANK_NOTE_BATCH
+                && this.phase != Phase.EQUIP_GEAR) {
             Rs2Bank.closeBank();
             Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
         }
@@ -1056,6 +1118,10 @@ public class SelfSufficientStartup {
         } else {
             withdrawSupplyFromBank(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
             withdrawSupplyFromBank(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
+            if (magicLvl() >= WATER_BOLT_MAGIC_LEVEL)
+                withdrawSupplyFromBank(CHAOS_RUNE_ID, CHAOS_RUNE_NAME, CHAOS_RUNE_TARGET);
+            if (magicLvl() >= TELEKINETIC_GRAB_MAGIC_LEVEL)
+                withdrawSupplyFromBank(LAW_RUNE_ID, LAW_RUNE_NAME, LAW_RUNE_TARGET);
         }
     }
 
@@ -1090,10 +1156,33 @@ public class SelfSufficientStartup {
         }
         dismissBankTutorialIfPresent();
         depositEverythingToBank();
+        withdrawBankedTalismansAsNoted();
         Rs2Bank.closeBank();
         Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
         this.phase = Phase.GO_TO_DUKE;
         log.info("[SS] BANK_ITEMS complete, moving to GO_TO_DUKE");
+    }
+
+    private void withdrawBankedTalismansAsNoted() {
+        if (!Rs2Bank.isOpen())
+            return;
+        int bankUnnoted = Rs2Bank.count(AIR_TALISMAN_ID);
+        int bankNoted = Rs2Bank.count(AIR_TALISMAN_NOTED);
+        if (bankUnnoted <= 0 && bankNoted <= 0)
+            return;
+        if (!Rs2Bank.setWithdrawAsNote())
+            return;
+        if (bankUnnoted > 0 && !Rs2Inventory.isFull()) {
+            log.info("[SS] BANK_ITEMS: withdrawing {} banked air talisman(s) as noted", bankUnnoted);
+            Rs2Bank.withdrawAll(AIR_TALISMAN_ID);
+            Global.sleepUntil(() -> !Rs2Bank.isOpen() || Rs2Bank.count(AIR_TALISMAN_ID) == 0
+                    || Rs2Inventory.hasItem(AIR_TALISMAN_NOTED), 3000);
+        }
+        if (bankNoted > 0 && !Rs2Inventory.isFull()) {
+            log.info("[SS] BANK_ITEMS: withdrawing {} banked noted air talisman(s)", bankNoted);
+            Rs2Bank.withdrawAll(AIR_TALISMAN_NOTED);
+            Global.sleepUntil(() -> !Rs2Bank.isOpen() || Rs2Bank.count(AIR_TALISMAN_NOTED) == 0, 3000);
+        }
     }
 
     private void doGoToDuke() {
@@ -1356,12 +1445,13 @@ public class SelfSufficientStartup {
 
     private void doWalkToGe() {
         if (Rs2GrandExchange.walkToGrandExchange()) {
+            this.talismanSellPrice = TALISMAN_SELL_PRICE;
+            this.talismanSellOfferAt = 0L;
+            this.talismanSoldQty = 0;
             this.phase = Phase.SELL_TALISMANS;
             log.info("[SS] WALK_TO_GE complete, moving to SELL_TALISMANS");
         }
     }
-
-    private int sellTries = 0;
 
     private int openTalismanSellPrice() {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
@@ -1400,25 +1490,24 @@ public class SelfSufficientStartup {
             log.info("[SS] SELL_TALISMANS: openExchange() returned {}, isOpen now {}", opened, becameOpen);
             return;
         }
+        if (talismanSellStillOpen()) {
+            manageOpenTalismanOffer();
+            return;
+        }
+        this.talismanSellOfferAt = 0L;
         if (Rs2Inventory.hasItem(AIR_TALISMAN_NOTED) || Rs2Inventory.hasItem(AIR_TALISMAN_ID)) {
             int qty = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED) + Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
             if (qty <= 0)
                 qty = 1;
-            log.info("[SS] SELL_TALISMANS: selling {} Air talisman @ {} each (library offer flow)", qty, TALISMAN_SELL_PRICE);
-            boolean ok = Rs2GrandExchange.sellItem("Air talisman", qty, TALISMAN_SELL_PRICE);
+            int price = this.talismanSellPrice;
+            log.info("[SS] SELL_TALISMANS: selling {} Air talisman @ {} each (library offer flow)", qty, price);
+            boolean ok = Rs2GrandExchange.sellItem("Air talisman", qty, price);
             Global.sleep(500, 800);
-            int placed = openTalismanSellPrice();
-            log.info("[SS] SELL_TALISMANS: sellItem ok={} offer price on the exchange = {}", ok, placed);
-            if (placed > 0 && placed != TALISMAN_SELL_PRICE && this.sellTries < 3) {
-                this.sellTries++;
-                log.warn("[SS] SELL_TALISMANS: offer price {} != {} cancelling and re-offering (try {})", placed, TALISMAN_SELL_PRICE, this.sellTries);
-                Rs2GrandExchange.abortAllOffers(false);
-                Global.sleep(800, 1200);
+            if (talismanSellStillOpen()) {
+                this.talismanSellOfferAt = System.currentTimeMillis();
+                this.talismanSoldQty = talismanOffersSoldQuantity();
             }
-            return;
-        }
-        if (talismanSellStillOpen()) {
-            Global.sleep(800, 1200);
+            log.info("[SS] SELL_TALISMANS: sellItem ok={} offer price on the exchange = {}", ok, openTalismanSellPrice());
             return;
         }
         log.info("[SS] SELL_TALISMANS: collecting sale proceeds");
@@ -1455,6 +1544,55 @@ public class SelfSufficientStartup {
 
         this.phase = (this.restock && allGearOwnedOrEquipped()) ? Phase.BUY_RUNES : Phase.BUY_GEAR;
         log.info("[SS] SELL_TALISMANS complete ({} coins), moving to {}", coins(), this.phase);
+    }
+
+    private int talismanOffersSoldQuantity() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            GrandExchangeOffer[] offers = Microbot.getClient().getGrandExchangeOffers();
+            if (offers == null)
+                return 0;
+            int sold = 0;
+            for (GrandExchangeOffer o : offers) {
+                if (o != null && o.getItemId() == AIR_TALISMAN_ID)
+                    sold += o.getQuantitySold();
+            }
+            return sold;
+        }).orElse(0);
+    }
+
+    private void manageOpenTalismanOffer() {
+        long now = System.currentTimeMillis();
+        if (this.talismanSellOfferAt == 0L) {
+            this.talismanSellOfferAt = now;
+            this.talismanSoldQty = talismanOffersSoldQuantity();
+            Global.sleep(500, 800);
+            return;
+        }
+        int soldNow = talismanOffersSoldQuantity();
+        if (soldNow > this.talismanSoldQty) {
+            this.talismanSoldQty = soldNow;
+            this.talismanSellOfferAt = now;
+            Global.sleep(800, 1200);
+            return;
+        }
+        if (now - this.talismanSellOfferAt < TALISMAN_SELL_WAIT_MS) {
+            Global.sleep(800, 1200);
+            return;
+        }
+        int nextPrice = Math.max(TALISMAN_SELL_MIN_PRICE, this.talismanSellPrice - TALISMAN_SELL_STEP);
+        if (nextPrice >= this.talismanSellPrice) {
+            Global.sleep(800, 1200);
+            return;
+        }
+        log.info("[SS] SELL_TALISMANS: air talismans not selling at {} after {}s - relisting at {} each",
+                this.talismanSellPrice, TALISMAN_SELL_WAIT_MS / 1000, nextPrice);
+        Rs2GrandExchange.abortAllOffers(false);
+        Global.sleep(800, 1200);
+        Rs2GrandExchange.collectAllToInventory();
+        Global.sleep(300, 500);
+        this.talismanSellPrice = nextPrice;
+        this.talismanSellOfferAt = 0L;
+        this.talismanSoldQty = 0;
     }
 
     private boolean geBuyActive(int itemId) {
@@ -1697,7 +1835,6 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
-        this.sellTries = 0;
         this.clanWarsTeleportTries = 0;
         this.lobbyWalkTries = 0;
         resetMarketState();
@@ -1737,7 +1874,6 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
-        this.sellTries = 0;
         resetMarketState();
         this.phase = Phase.GO_TO_DUKE;
         log.info("[SS] Endgame farm cycle restarted - moving to GO_TO_DUKE");
@@ -1996,6 +2132,8 @@ public class SelfSufficientStartup {
 
     private long noRunesSince = 0L;
 
+    private long telegrabRetryAt = 0L;
+
     private long noAmmoSince = 0L;
 
     private long lastGateAt = 0L;
@@ -2110,13 +2248,15 @@ public class SelfSufficientStartup {
 
     private long lastAutoCastAt = 0L;
 
+    private Rs2CombatSpells autoCastRejectSpell = null;
+
     private int autoCastRejectLevel = -1;
 
     private void ensureAutoCast() {
-        if (mindRunes() <= 0)
-            return;
         final boolean defensive = defenceLvl() < defenceTarget();
         Rs2CombatSpells want = desiredAutoCastSpell();
+        if (want == null)
+            return;
         final int wantedDefensive = defensive ? DEFENSIVE_CASTING_ON : 0;
         if (Rs2Magic.getCurrentAutoCastSpell() == want
                 && Microbot.getVarbitValue(VarbitID.AUTOCAST_DEFMODE) == wantedDefensive)
@@ -2126,22 +2266,32 @@ public class SelfSufficientStartup {
             return;
         this.lastAutoCastAt = now;
         if (Rs2Combat.setAutoCastSpell(want, defensive)) {
-            this.autoCastRejectLevel = -1;
+            if (want == this.autoCastRejectSpell)
+                this.autoCastRejectSpell = null;
             log.info("[SS] TRAIN: {} autocast set to {}", defensive ? "defensive" : "standard", want);
         } else if (want != Rs2CombatSpells.WIND_STRIKE) {
+            this.autoCastRejectSpell = want;
             this.autoCastRejectLevel = magicLvl();
-            log.warn("[SS] TRAIN: could not set defensive autocast to {} at Magic {} - staying on Wind Strike", want, magicLvl());
+            log.warn("[SS] TRAIN: could not set defensive autocast to {} at Magic {} - trying the next spell", want, magicLvl());
         } else {
             log.warn("[SS] TRAIN: failed to set autocast to {}", want);
         }
     }
 
     private Rs2CombatSpells desiredAutoCastSpell() {
-        if (magicLvl() >= WATER_STRIKE_MAGIC_LEVEL
-                && waterRunes() > 0
-                && this.autoCastRejectLevel != magicLvl())
+        if (canAutoCast(Rs2CombatSpells.WATER_BOLT, WATER_BOLT_MAGIC_LEVEL))
+            return Rs2CombatSpells.WATER_BOLT;
+        if (canAutoCast(Rs2CombatSpells.WATER_STRIKE, WATER_STRIKE_MAGIC_LEVEL))
             return Rs2CombatSpells.WATER_STRIKE;
-        return Rs2CombatSpells.WIND_STRIKE;
+        if (canAutoCast(Rs2CombatSpells.WIND_STRIKE, 1))
+            return Rs2CombatSpells.WIND_STRIKE;
+        return null;
+    }
+
+    private boolean canAutoCast(Rs2CombatSpells spell, int level) {
+        if (spell == this.autoCastRejectSpell && magicLvl() <= this.autoCastRejectLevel)
+            return false;
+        return magicLvl() >= level && Rs2Magic.canCast(spell);
     }
 
     private boolean handleLowHealthBreak() {
@@ -2199,11 +2349,11 @@ public class SelfSufficientStartup {
             Global.sleep(700, 1000);
             return;
         }
-        if (mindRunes() <= 0) {
+        if (!hasCombatRunes()) {
             if (this.noRunesSince == 0L)
                 this.noRunesSince = System.currentTimeMillis();
             if (System.currentTimeMillis() - this.noRunesSince > 25000L) {
-                log.warn("[SS] TRAIN: out of mind runes - farming talismans to restock, then resuming training");
+                log.warn("[SS] TRAIN: out of combat runes - farming talismans to restock, then resuming training");
                 beginRestock(true);
                 return;
             }
@@ -2218,6 +2368,8 @@ public class SelfSufficientStartup {
             Global.sleep(100, 170);
             return;
         }
+        if (telegrabDemonLoot())
+            return;
         Rs2NpcModel demon = Microbot.getRs2NpcCache().query()
                 .withName(LESSER_DEMON_NAME)
                 .where(npc -> !npc.isDead())
@@ -2227,6 +2379,59 @@ public class SelfSufficientStartup {
             return;
         }
         Global.sleepUntil(() -> (Rs2Player.getInteracting() != null), 1500);
+    }
+
+    private boolean telegrabDemonLoot() {
+        if (magicLvl() < TELEKINETIC_GRAB_MAGIC_LEVEL || Rs2Inventory.isFull()
+                || System.currentTimeMillis() < this.telegrabRetryAt)
+            return false;
+        Rs2TileItemModel loot = findDemonLoot();
+        if (loot == null)
+            return false;
+        if (!Rs2Magic.canCast(Rs2Spells.TELEKINETIC_GRAB))
+            return false;
+        int itemId = loot.getId();
+        String itemName = loot.getName();
+        int before = Rs2Inventory.itemQuantity(itemId);
+        if (!Rs2Magic.cast(Rs2Spells.TELEKINETIC_GRAB)) {
+            log.warn("[SS] TRAIN: could not select Telekinetic Grab for {}", itemName);
+            this.telegrabRetryAt = System.currentTimeMillis() + TELEGRAB_FAIL_BACKOFF_MS;
+            return false;
+        }
+        if (!Global.sleepUntil(() -> Microbot.getClientThread()
+                .runOnClientThreadOptional(() -> Microbot.getClient().isWidgetSelected()).orElse(false), 1500)) {
+            log.warn("[SS] TRAIN: Telekinetic Grab was not selected");
+            this.telegrabRetryAt = System.currentTimeMillis() + TELEGRAB_FAIL_BACKOFF_MS;
+            return false;
+        }
+        if (!loot.clickWithSelectedWidget("Cast")) {
+            log.warn("[SS] TRAIN: could not cast Telekinetic Grab on {}", itemName);
+            this.telegrabRetryAt = System.currentTimeMillis() + TELEGRAB_FAIL_BACKOFF_MS;
+            return false;
+        }
+        boolean grabbed = Global.sleepUntil(() -> Rs2Inventory.itemQuantity(itemId) > before, 2000);
+        if (grabbed) {
+            log.info("[SS] TRAIN: telegrabbed {}", itemName);
+            this.telegrabRetryAt = 0L;
+            return true;
+        }
+        log.warn("[SS] TRAIN: Telekinetic Grab on {} did not yield loot", itemName);
+        this.telegrabRetryAt = System.currentTimeMillis() + TELEGRAB_FAIL_BACKOFF_MS;
+        return false;
+    }
+
+    private Rs2TileItemModel findDemonLoot() {
+        Rs2TileItemModel helm = Microbot.getRs2TileItemCache().query()
+                .withId(RUNE_MED_HELM_ID)
+                .where(item -> item.isDespawned() && item.isLootAble())
+                .nearest(TELEGRAB_LOOT_DISTANCE);
+        if (helm != null)
+            return helm;
+        return Microbot.getRs2TileItemCache().query()
+                .withId(DEATH_RUNE_ID)
+                .where(item -> item.getQuantity() >= DEATH_RUNE_TELEGRAB_MIN_QTY
+                        && item.isDespawned() && item.isLootAble())
+                .nearest(TELEGRAB_LOOT_DISTANCE);
     }
 
     private void doRangedTrainTeleport() {

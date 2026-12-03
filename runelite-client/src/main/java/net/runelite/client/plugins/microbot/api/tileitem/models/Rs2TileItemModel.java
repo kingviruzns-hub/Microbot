@@ -9,7 +9,6 @@ import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.IEntity;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
-import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.reflection.Rs2Reflection;
 
 import java.awt.*;
@@ -157,7 +156,7 @@ public class Rs2TileItemModel implements TileItem, IEntity {
 
     public boolean isDespawned() {
         int despawnTime = getDespawnTime();
-        return despawnTime != -1 && despawnTime <= Microbot.getClient().getTickCount();
+        return despawnTime == -1 || despawnTime > Microbot.getClient().getTickCount();
     }
 
     public int getTotalGeValue() {
@@ -205,6 +204,24 @@ public class Rs2TileItemModel implements TileItem, IEntity {
 
     public boolean click(String action) {
         if (action == null) return false;
+        return clickInternal(action, false);
+    }
+
+    /**
+     * Applies the currently selected spell or inventory item to this ground stack.
+     *
+     * <p>Explicit {@code Take} must stay on {@link MenuAction#GROUND_ITEM_THIRD_OPTION}
+     * even when a widget is selected, so spell-targeting needs its own entry point
+     * that always dispatches {@link MenuAction#WIDGET_TARGET_ON_GROUND_ITEM}.</p>
+     *
+     * @param option menu option to display, typically {@code "Cast"}
+     * @return true if the target menu entry was dispatched
+     */
+    public boolean clickWithSelectedWidget(String option) {
+        return clickInternal(option == null ? "Cast" : option, true);
+    }
+
+    private boolean clickInternal(String action, boolean useSelectedWidget) {
         try {
             int param0;
             int param1;
@@ -224,43 +241,51 @@ public class Rs2TileItemModel implements TileItem, IEntity {
             target = "<col=ff9040>" + getName();
             param1 = localPoint.getSceneY();
 
-            // Take is the protocol's third ground-item option. Only custom actions
-            // need discovery from the obfuscated item definition.
-            boolean pickup = action.equalsIgnoreCase("Take");
-            String[] groundActions = pickup
-                    ? new String[]{null, null, "Take"}
-                    : Microbot.getClientThread().runOnClientThreadOptional(
-                            () -> Rs2Reflection.getGroundItemActions(item)).orElse(new String[0]);
-
-            int index = -1;
-            if (action.isEmpty()) {
-                for (int i = 0; i < groundActions.length; i++) {
-                    if (groundActions[i] == null) {
-                        continue;
-                    }
-                    action = groundActions[i];
-                    index = i;
-                    break;
+            if (useSelectedWidget) {
+                if (!Microbot.getClientThread().runOnClientThreadOptional(
+                        () -> Microbot.getClient().isWidgetSelected()).orElse(false)) {
+                    return false;
                 }
-            } else {
-                for (int i = 0; i < groundActions.length; i++) {
-                    String groundAction = groundActions[i];
-                    if (groundAction == null || !groundAction.equalsIgnoreCase(action)) continue;
-                    index = i;
-                    break;
-                }
-            }
-
-            if (index == -1) return false;
-
-            if (!pickup && Microbot.getClientThread().runOnClientThreadOptional(
-                    () -> Microbot.getClient().isWidgetSelected()).orElse(false)) {
                 menuAction = MenuAction.WIDGET_TARGET_ON_GROUND_ITEM;
             } else {
-                menuAction = groundItemMenuAction(index);
-                if (menuAction == null) {
-                    log.warn("Unable to interact with ground item '{}' using action '{}'; actions={}", getName(), action, Arrays.toString(groundActions));
-                    return false;
+                // Take is the protocol's third ground-item option. Only custom actions
+                // need discovery from the obfuscated item definition.
+                boolean pickup = action.equalsIgnoreCase("Take");
+                String[] groundActions = pickup
+                        ? new String[]{null, null, "Take"}
+                        : Microbot.getClientThread().runOnClientThreadOptional(
+                                () -> Rs2Reflection.getGroundItemActions(item)).orElse(new String[0]);
+
+                int index = -1;
+                if (action.isEmpty()) {
+                    for (int i = 0; i < groundActions.length; i++) {
+                        if (groundActions[i] == null) {
+                            continue;
+                        }
+                        action = groundActions[i];
+                        index = i;
+                        break;
+                    }
+                } else {
+                    for (int i = 0; i < groundActions.length; i++) {
+                        String groundAction = groundActions[i];
+                        if (groundAction == null || !groundAction.equalsIgnoreCase(action)) continue;
+                        index = i;
+                        break;
+                    }
+                }
+
+                if (index == -1) return false;
+
+                if (!pickup && Microbot.getClientThread().runOnClientThreadOptional(
+                        () -> Microbot.getClient().isWidgetSelected()).orElse(false)) {
+                    menuAction = MenuAction.WIDGET_TARGET_ON_GROUND_ITEM;
+                } else {
+                    menuAction = groundItemMenuAction(index);
+                    if (menuAction == null) {
+                        log.warn("Unable to interact with ground item '{}' using action '{}'; actions={}", getName(), action, Arrays.toString(groundActions));
+                        return false;
+                    }
                 }
             }
             LocalPoint localPoint1 = getLocalLocation();
