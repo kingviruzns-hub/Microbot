@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit;
 import net.runelite.api.Actor;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Skill;
-import net.runelite.api.coords.WorldArea;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
@@ -72,9 +71,12 @@ public class TutorialIslandScript extends Script
     private static final int GATE_REACH = 3;
     private static final int GATE_WALK_REACH = 2;
     private static final WorldPoint GATE_FALLBACK = new WorldPoint(3111, 9518, 0);
-    private static final WorldArea RAT_PEN_AREA = new WorldArea(3102, 9515, 9, 8, 0);
     private static final WorldPoint RAT_PEN_INSIDE_TILE = new WorldPoint(3106, 9518, 0);
     private static final WorldPoint RAT_PEN_OUTSIDE_TILE = new WorldPoint(3112, 9518, 0);
+    // Just south of Vannaka, on the north side of the rat cage: the tutorial expects the
+    // ranged rat to be shot through the fence from outside the pen, not from inside it.
+    private static final WorldPoint RANGE_STAND_TILE = new WorldPoint(3105, 9509, 0);
+    private static final int RANGE_RAT_REACH = 7;
     private static final WorldPoint CHICKEN_STAND = new WorldPoint(3140, 3091, 0);
     private static final int CHICKEN_STAND_REACH = 2;
 
@@ -484,6 +486,11 @@ public class TutorialIslandScript extends Script
 
     private Rs2NpcModel pickNpc(String name)
     {
+        return pickNpc(name, Integer.MAX_VALUE);
+    }
+
+    private Rs2NpcModel pickNpc(String name, int maxDistance)
+    {
         WorldPoint playerLocation = Rs2Player.getWorldLocation();
         if (playerLocation == null)
         {
@@ -500,6 +507,10 @@ public class TutorialIslandScript extends Script
             }
 
             int distance = npc.getWorldLocation().distanceTo2D(playerLocation);
+            if (distance > maxDistance)
+            {
+                continue;
+            }
             if (distance < nearestDistance)
             {
                 nearestDistance = distance;
@@ -527,12 +538,6 @@ public class TutorialIslandScript extends Script
         return false;
     }
 
-    private boolean isInRatPen()
-    {
-        WorldPoint playerLocation = Rs2Player.getWorldLocation();
-        return playerLocation != null && RAT_PEN_AREA.contains(playerLocation);
-    }
-
     private Rs2TileObjectModel ratGate()
     {
         Rs2TileObjectModel gate = Microbot.getRs2TileObjectCache()
@@ -544,8 +549,8 @@ public class TutorialIslandScript extends Script
         return Microbot.getRs2TileObjectCache().query().withName("Gate")
                 .where(g -> {
                     if (g == null) return false;
-                    g.getWorldLocation();
-                    return g.getWorldLocation().distanceTo(GATE_FALLBACK) <= 4;
+                    WorldPoint location = g.getWorldLocation();
+                    return location.distanceTo(GATE_FALLBACK) <= 6;
                 })
                 .nearest();
     }
@@ -556,68 +561,132 @@ public class TutorialIslandScript extends Script
         return gate != null ? gate.getWorldLocation() : GATE_FALLBACK;
     }
 
-    private boolean ensureRatPen(boolean wantInside)
+    private void openRatGate()
     {
-        if (isInRatPen() == wantInside)
+        Rs2TileObjectModel gate = ratGate();
+        if (gate == null)
         {
-            return true;
+            return;
+        }
+        if (hasAction(gate))
+        {
+            return;
+        }
+        gate.click("Open");
+        sleepUntil(() -> hasAction(ratGate()), 3000);
+    }
+
+    private void enterRatPen()
+    {
+        WorldPoint playerLocation = Rs2Player.getWorldLocation();
+        if (playerLocation == null)
+        {
+            return;
         }
 
         WorldPoint gate = gatePos();
+        if (playerLocation.distanceTo2D(gate) > GATE_REACH)
+        {
+            Rs2Walker.walkTo(gate, GATE_WALK_REACH);
+            Rs2Player.waitForWalking();
+            return;
+        }
+
+        openRatGate();
+        Rs2Walker.walkTo(RAT_PEN_INSIDE_TILE, 1);
+        Rs2Player.waitForWalking();
+        sleepUntil(() -> tutorialProgress() != 440, 5000);
+    }
+
+    private boolean exitRatPen()
+    {
         WorldPoint playerLocation = Rs2Player.getWorldLocation();
         if (playerLocation == null)
         {
             return false;
         }
 
+        WorldPoint gate = gatePos();
         if (playerLocation.distanceTo2D(gate) > GATE_REACH)
         {
-            Rs2Walker.walkTo(gate, GATE_WALK_REACH);
+            // Move next to the gate from inside the pen (no closed door to cross yet).
+            Rs2Walker.walkTo(gate, 1);
             Rs2Player.waitForWalking();
-            return false;
         }
 
-        Rs2TileObjectModel gateObject = ratGate();
-        if (hasAction(gateObject))
-        {
-            gateObject.click("Open");
-            sleepUntil(() -> {
-                Rs2TileObjectModel g = ratGate();
-                return !hasAction(g);
-            }, 3000);
-            Rs2Random.waitEx(300, 100);
-        }
-
-        WorldPoint target = wantInside ? RAT_PEN_INSIDE_TILE : RAT_PEN_OUTSIDE_TILE;
-        Rs2Walker.walkTo(target, 0);
+        openRatGate();
+        Rs2Walker.walkTo(RAT_PEN_OUTSIDE_TILE, 1);
         Rs2Player.waitForWalking();
-        return sleepUntil(() -> isInRatPen() == wantInside, 5000);
+
+        WorldPoint after = Rs2Player.getWorldLocation();
+        return after != null && after.distanceTo2D(RAT_PEN_OUTSIDE_TILE) <= 2;
     }
 
     private static boolean hasAction(Rs2TileObjectModel object)
     {
         if (object == null)
         {
-            return false;
+            return true;
         }
 
         ObjectComposition composition = object.getObjectComposition();
         if (composition == null || composition.getActions() == null)
         {
-            return false;
+            return true;
         }
 
         String needle = "Open".toLowerCase(Locale.ROOT);
         return Arrays.stream(composition.getActions())
                 .filter(Objects::nonNull)
-                .anyMatch(a -> a.toLowerCase(Locale.ROOT).contains(needle));
+                .noneMatch(a -> a.toLowerCase(Locale.ROOT).contains(needle));
     }
 
-    private void walkAndAttackRat()
+    private void wieldMeleeWeapon(Rs2NpcModel npc)
     {
-        if (!ensureRatPen(true))
+        if (!Rs2Equipment.isWearing(BRONZE_SWORD))
+        {
+            if (!Rs2Inventory.hasItem(BRONZE_SWORD))
+            {
+                walkAndTalk(npc);
+                return;
+            }
+            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+            Rs2Random.waitEx(600, 100);
+            Rs2Inventory.wield(BRONZE_SWORD);
+            Rs2Random.waitEx(600, 100);
+        }
+
+        if (!Rs2Equipment.isWearing("Wooden shield") && Rs2Inventory.hasItem("Wooden shield"))
+        {
+            Rs2Inventory.wield("Wooden shield");
+            Rs2Random.waitEx(600, 100);
+        }
+    }
+
+    private void meleeRat()
+    {
+        Actor target = Rs2Player.getInteracting();
+        if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
         {
             return;
+        }
+
+        attackNpc(pickNpc("Giant rat"), "Attack");
+    }
+
+    private void rangeRat()
+    {
+        if (!Rs2Equipment.isWearing("Shortbow") && Rs2Inventory.hasItem("Shortbow"))
+        {
+            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+            Rs2Random.waitEx(600, 100);
+            Rs2Inventory.wield("Shortbow");
+            Rs2Random.waitEx(600, 100);
+        }
+        if (Rs2Inventory.hasItem("Bronze arrow"))
+        {
+            Rs2Inventory.wield("Bronze arrow");
+            Rs2Random.waitEx(600, 100);
         }
 
         Actor target = Rs2Player.getInteracting();
@@ -626,36 +695,16 @@ public class TutorialIslandScript extends Script
             return;
         }
 
-        if (attackNpc(pickNpc("Giant rat"), "Attack"))
-        {
-            sleepUntil(() -> Rs2Player.getInteracting() != null || Rs2Player.isAnimating(), 2500);
-        }
-    }
-
-    private void leavePen()
-    {
-        if (isInRatPen())
-        {
-            ensureRatPen(false);
-        }
-    }
-
-    private void attackRatAtRange()
-    {
-        if (!ensureRatPen(true))
+        if (attackNpc(pickNpc("Giant rat", RANGE_RAT_REACH), "Attack"))
         {
             return;
         }
 
-        Actor target = Rs2Player.getInteracting();
-        if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
+        WorldPoint playerLocation = Rs2Player.getWorldLocation();
+        if (playerLocation != null && playerLocation.distanceTo2D(RANGE_STAND_TILE) > 2)
         {
-            return;
-        }
-
-        if (attackNpc(pickNpc("Giant rat"), "Attack"))
-        {
-            sleepUntil(() -> Rs2Player.getInteracting() != null || Rs2Player.isAnimating(), 2500);
+            Rs2Walker.walkTo(RANGE_STAND_TILE, 1);
+            Rs2Player.waitForWalking();
         }
     }
 
@@ -1030,6 +1079,10 @@ public class TutorialIslandScript extends Script
 
             walkAndTalk(npc);
         }
+        else if (progress <= 470 && Rs2Dialogue.isInDialogue())
+        {
+            Rs2Dialogue.clickContinue();
+        }
         else if (progress == 500)
         {
             WorldPoint playerLocation = Rs2Player.getWorldLocation();
@@ -1045,64 +1098,31 @@ public class TutorialIslandScript extends Script
         }
         else if (progress == 480 || progress == 490)
         {
-            Actor target = Rs2Player.getInteracting();
-            if (target != null && "giant rat".equalsIgnoreCase(target.getName()))
-            {
-                return;
-            }
-
-            if (Rs2Inventory.hasItem("Shortbow"))
-            {
-                Rs2Inventory.wield("Shortbow");
-                Rs2Random.waitEx(600, 100);
-            }
-            if (Rs2Inventory.hasItem("Bronze arrow"))
-            {
-                Rs2Inventory.wield("Bronze arrow");
-                Rs2Random.waitEx(600, 100);
-            }
-            attackRatAtRange();
+            rangeRat();
         }
         else if (progress == 470)
         {
-            leavePen();
-            walkAndTalk(npc);
+            if (exitRatPen())
+            {
+                walkAndTalk(npc);
+            }
+        }
+        else if (progress == 450 || progress == 460)
+        {
+            meleeRat();
+        }
+        else if (progress == 440)
+        {
+            enterRatPen();
         }
         else if (progress == 430)
         {
             Rs2Widget.clickWidget(Rs2Widget.findWidget("Combat Options", true));
             Rs2Random.waitEx(1200, 300);
         }
-        else if (progress >= 420)
+        else if (progress == 420)
         {
-            if (Rs2Dialogue.isInDialogue())
-            {
-                Rs2Dialogue.clickContinue();
-                return;
-            }
-            if (Microbot.getClient().getLocalPlayer() == null
-                    || Microbot.getClient().getLocalPlayer().isInteracting()
-                    || Rs2Player.isAnimating())
-            {
-                return;
-            }
-
-            if (Rs2Equipment.isWearing(BRONZE_SWORD))
-            {
-                walkAndAttackRat();
-            }
-            else if (Rs2Inventory.hasItem(BRONZE_SWORD))
-            {
-                Rs2Tab.switchTo(InterfaceTab.INVENTORY);
-                Rs2Random.waitEx(600, 100);
-                Rs2Inventory.wield(BRONZE_SWORD);
-                Rs2Random.waitEx(600, 100);
-                Rs2Inventory.wield("Wooden shield");
-            }
-            else
-            {
-                walkAndTalk(npc);
-            }
+            wieldMeleeWeapon(npc);
         }
     }
 
