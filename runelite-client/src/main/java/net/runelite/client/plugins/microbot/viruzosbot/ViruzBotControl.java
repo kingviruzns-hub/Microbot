@@ -8,6 +8,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.Player;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
 
@@ -220,13 +221,13 @@ public class ViruzBotControl extends Script {
                 handleDelBphat(arg);
                 break;
             case "!farm":
-                handleFarm();
+                if (isTargetUsername(arg)) handleFarm();
                 break;
             case "!stopfarm":
-                handleStopFarm();
+                if (isTargetUsername(arg)) handleStopFarm();
                 break;
             case "!restock":
-                handleRestock();
+                if (isTargetUsername(arg)) handleRestock();
                 break;
             default:
                 sendEmbed("❓ Unknown Command",
@@ -425,6 +426,30 @@ public class ViruzBotControl extends Script {
                     "🔍 **" + name + "** was not found in `bluephats.json`.",
                     COLOR_ERROR);
         }
+    }
+
+    private boolean isTargetUsername(String arg) {
+        String requested = normalizeUsername(arg);
+        if (requested.isEmpty()) return false;
+        String current = currentUsername();
+        return !current.isEmpty() && requested.equals(current);
+    }
+
+    private String currentUsername() {
+        try {
+            String name = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+                Player local = Microbot.getClient().getLocalPlayer();
+                return local == null ? null : local.getName();
+            }).orElse(null);
+            return normalizeUsername(name);
+        } catch (Exception e) {
+            log.warn("Failed to read local player name: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    private static String normalizeUsername(String name) {
+        return name == null ? "" : name.replace('\u00A0', ' ').trim().toLowerCase(Locale.ROOT);
     }
 
     private void handleFarm() {

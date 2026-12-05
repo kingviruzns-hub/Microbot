@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.36";
+	static final String VERSION = "1.0.39";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -167,7 +167,7 @@ public class ViruzFFABotScript extends Script
 	private final WorldArea SECOND_TOWER1 = new WorldArea(3364, 4812, 3, 6, 0);
 	private final WorldArea SECOND_TOWER2 = new WorldArea(3366, 4812, 4, 3, 0);
 	private final WorldArea SECOND_TOWER3 = new WorldArea(3369, 4806, 5, 9, 0);
-	private static final WorldPoint DRAG_HOME = new WorldPoint(3327, 4761, 0);
+	private static final WorldPoint DRAG_HOME = new WorldPoint(3324, 4761, 0);
 	private static final WorldPoint DRAG_EAST_PRE = new WorldPoint(3337, 4761, 0);
 	private static final WorldPoint DRAG_WEST_PRE = new WorldPoint(3317, 4761, 0);
 	private static final WorldPoint DRAG_EAST = new WorldPoint(3376, 4762, 0);
@@ -698,12 +698,6 @@ public class ViruzFFABotScript extends Script
 	private long postCombatPauseUntilMs = 0L;
 	private long nextObstacleAvoidMs = 0L;
 
-	/**
-	 * Fresh accounts are handed to the vendored Tutorial Island script until varbit 281 reports
-	 * completion. No FFA or self-sufficient startup action is taken while the tutorial owns the loop.
-	 *
-	 * @return true while Tutorial Island still owns the current tick
-	 */
 	private boolean runTutorialIslandIfNeeded() {
 		if (Rs2Player.hasCompletedTutorialIsland()) {
 			if (tutorialIslandScript != null) {
@@ -1219,8 +1213,8 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private void initializeAreaMap() {
-		this.areaMap.put("Portal", new WorldArea(3319, 4760, 18, 8, 0));
-		this.areaMap.put("Middle", new WorldArea(3324, 4770, 12, 8, 0));
+		this.areaMap.put("Portal", new WorldArea(3319, 4760, 15, 6, 0));
+		this.areaMap.put("Middle", new WorldArea(3324, 4770, 10, 7, 0));
 		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 5, 2, 0));
 		this.areaMap.put("Lava single", new WorldArea(3313, 4797, 6, 3, 0));
 		this.areaMap.put("Pond single", new WorldArea(3343, 4797, 9, 3, 0));

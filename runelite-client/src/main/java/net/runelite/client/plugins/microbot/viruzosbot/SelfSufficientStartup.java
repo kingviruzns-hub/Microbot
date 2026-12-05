@@ -117,6 +117,8 @@ public class SelfSufficientStartup {
     private static final String IRON_ARROW_NAME = "Iron arrow";
     private static final String MITHRIL_ARROW_NAME = "Mithril arrow";
     private static final int IRON_ARROW_TARGET = 500;
+    private static final int MITHRIL_ARROW_BUY_LIMIT = 1500;
+    private static final int CLAN_WARS_MITHRIL_ARROW_BUY_LIMIT = 2000;
     private static final int IRON_ARROW_BUY_PRICE = 5;
     private static final int MITHRIL_ARROW_BUY_PRICE = 6;
     private static final int AMMO_MAX_BUMP = 2;
@@ -127,6 +129,18 @@ public class SelfSufficientStartup {
     private static final int WILLOW_SHORTBOW_ID = 849;
     private static final int MAPLE_LONGBOW_ID = 851;
     private static final int MAPLE_SHORTBOW_ID = 853;
+
+    private static final String ADAMANT_CHAINBODY_NAME = "Adamant chainbody";
+    private static final int ADAMANT_CHAINBODY_ID = 1111;
+    private static final int ADAMANT_CHAINBODY_BUY_PRICE = 3000;
+    private static final String GREEN_DHIDE_CHAPS_NAME = "Green d'hide chaps";
+    private static final int GREEN_DHIDE_CHAPS_ID = 1099;
+    private static final int GREEN_DHIDE_CHAPS_BUY_PRICE = 2000;
+    private static final String GREEN_DHIDE_VAMBRACES_NAME = "Green d'hide vambraces";
+    private static final int GREEN_DHIDE_VAMBRACES_ID = 1065;
+    private static final int GREEN_DHIDE_VAMBRACES_BUY_PRICE = 1500;
+    private static final int RANGED_ADAMANT_CHAINBODY_LEVEL = 30;
+    private static final int RANGED_GREEN_DHIDE_LEVEL = 40;
 
     public static final int MELEE_SKILL_THRESHOLD = 40;
 
@@ -168,17 +182,17 @@ public class SelfSufficientStartup {
 
     private static final String LAW_RUNE_NAME = "Law rune";
 
-    private static final int MIND_RUNE_TARGET = 6000;
+    private static final int MIND_RUNE_TARGET = 3000;
 
     private static final int ENDGAME_MIND_RUNE_TARGET = 6000;
 
     private static final int ENDGAME_COIN_BUFFER = 2000;
 
-    private static final int WATER_RUNE_TARGET = 3000;
+    private static final int WATER_RUNE_TARGET = 2000;
 
-    private static final int CHAOS_RUNE_TARGET = 500;
+    private static final int CHAOS_RUNE_TARGET = 200;
 
-    private static final int LAW_RUNE_TARGET = 50;
+    private static final int LAW_RUNE_TARGET = 15;
 
     private static final int MIND_RUNE_BUY_PRICE = 4;
 
@@ -214,7 +228,7 @@ public class SelfSufficientStartup {
 
     private static final int TALISMAN_SELL_STEP = 3;
 
-    private static final int TALISMAN_SELL_MIN_PRICE = 1;
+    private static final int TALISMAN_SELL_MIN_PRICE = 105;
 
     private static final long TALISMAN_SELL_WAIT_MS = 15000L;
 
@@ -246,9 +260,9 @@ public class SelfSufficientStartup {
 
     private static final int[] MINIGAME_TELEPORT_GRAPHICS = new int[]{800, 802, 803, 804};
 
-    static int TALISMAN_BATCHES = 4;
+    static int TALISMAN_BATCHES = 6;
 
-    static final int RESTOCK_BATCHES = 3;
+    static final int RESTOCK_BATCHES = 4;
 
     private static final int PICKUP_MAX_MISSES_PER_PASS = 5;
 
@@ -262,6 +276,7 @@ public class SelfSufficientStartup {
     private static final int[] RANGED_KEEP_ITEM_IDS = new int[]{
             IRON_ARROW_ID, MITHRIL_ARROW_ID,
             LEATHER_COWL_ID, COIF_ID, BLUE_PARTYHAT_ID, 1129, 1133, 1095, 1097, 1063, 1061, 1731,
+            ADAMANT_CHAINBODY_ID, GREEN_DHIDE_CHAPS_ID, GREEN_DHIDE_VAMBRACES_ID,
             841, 843, 849, 853, 851
     };
 
@@ -418,7 +433,8 @@ public class SelfSufficientStartup {
             required += gearPrice(name);
         }
         if (isRanged()) {
-            required += Math.max(0, IRON_ARROW_TARGET - ironArrows()) * IRON_ARROW_BUY_PRICE;
+            if (!usesMithrilArrowsOnly())
+                required += Math.max(0, IRON_ARROW_TARGET - ironArrows()) * IRON_ARROW_BUY_PRICE;
             required += 500 * MITHRIL_ARROW_BUY_PRICE;
         } else {
             required += Math.max(0, MIND_RUNE_TARGET - mindRunes()) * MIND_RUNE_BUY_PRICE;
@@ -482,6 +498,92 @@ public class SelfSufficientStartup {
         return rangedLvl() >= RANGED_HEAD_LEVEL && defenceLvl() >= RANGED_HEAD_LEVEL;
     }
 
+    private boolean usesMithrilArrowsOnly() {
+        return isRanged() && (this.endgame
+                || (rangedLvl() >= WILLOW_SHORTBOW_LEVEL && hasMithrilCapableBow()));
+    }
+
+    private boolean hasMithrilCapableBow() {
+        if (hasWillowOrBetterBowEquipped())
+            return true;
+        for (int id : new int[]{WILLOW_SHORTBOW_ID, MAPLE_LONGBOW_ID, MAPLE_SHORTBOW_ID}) {
+            if (Rs2Inventory.hasItem(id))
+                return true;
+            if (Rs2Bank.isOpen() && Rs2Bank.hasItem(id))
+                return true;
+        }
+        return false;
+    }
+
+    private int mithrilArrowBuyLimit() {
+        return isRangedClanWarsEndgame()
+                ? CLAN_WARS_MITHRIL_ARROW_BUY_LIMIT
+                : MITHRIL_ARROW_BUY_LIMIT;
+    }
+
+    private boolean isRangedClanWarsEndgame() {
+        if (!isRanged())
+            return false;
+        return this.endgame
+                || isAtClanWarsArea()
+                || isClanWarsReady()
+                || (this.restock && !this.resumeTrainingAfterRestock && !trainNeeded());
+    }
+
+    private boolean wantsAdamantChainbody() {
+        return isRanged() && this.restock && defenceLvl() >= RANGED_ADAMANT_CHAINBODY_LEVEL;
+    }
+
+    private boolean wantsGreenDhides() {
+        return isRanged() && this.restock && rangedLvl() >= RANGED_GREEN_DHIDE_LEVEL;
+    }
+
+    private boolean equipAdamantChainbody() {
+        return wantsAdamantChainbody()
+                && (Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID));
+    }
+
+    private boolean equipGreenDhideChaps() {
+        return wantsGreenDhides()
+                && (Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID));
+    }
+
+    private boolean equipGreenDhideVambraces() {
+        return wantsGreenDhides()
+                && (Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID));
+    }
+
+    private int optionalRangedUpgradeId(String name) {
+        if (ADAMANT_CHAINBODY_NAME.equals(name))
+            return ADAMANT_CHAINBODY_ID;
+        if (GREEN_DHIDE_CHAPS_NAME.equals(name))
+            return GREEN_DHIDE_CHAPS_ID;
+        if (GREEN_DHIDE_VAMBRACES_NAME.equals(name))
+            return GREEN_DHIDE_VAMBRACES_ID;
+        return -1;
+    }
+
+    private int optionalRangedUpgradePrice(String name) {
+        if (ADAMANT_CHAINBODY_NAME.equals(name))
+            return ADAMANT_CHAINBODY_BUY_PRICE;
+        if (GREEN_DHIDE_CHAPS_NAME.equals(name))
+            return GREEN_DHIDE_CHAPS_BUY_PRICE;
+        if (GREEN_DHIDE_VAMBRACES_NAME.equals(name))
+            return GREEN_DHIDE_VAMBRACES_BUY_PRICE;
+        return 1000;
+    }
+
+    private List<String> optionalRangedUpgrades() {
+        List<String> upgrades = new ArrayList<>();
+        if (wantsAdamantChainbody())
+            upgrades.add(ADAMANT_CHAINBODY_NAME);
+        if (wantsGreenDhides()) {
+            upgrades.add(GREEN_DHIDE_CHAPS_NAME);
+            upgrades.add(GREEN_DHIDE_VAMBRACES_NAME);
+        }
+        return upgrades;
+    }
+
     private static String[] withHead(String[] gear, String head) {
         String[] copy = Arrays.copyOf(gear, gear.length);
         copy[0] = head;
@@ -523,6 +625,8 @@ public class SelfSufficientStartup {
     }
 
     private boolean hasAmmo() {
+        if (usesMithrilArrowsOnly())
+            return mithrilArrows() > 0;
         return ironArrows() > 0 || mithrilArrows() > 0;
     }
 
@@ -544,7 +648,9 @@ public class SelfSufficientStartup {
         if (!Rs2Bank.isOpen())
             return false;
         if (isRanged())
-            return Rs2Bank.count(IRON_ARROW_ID) > 0 || Rs2Bank.count(MITHRIL_ARROW_ID) > 0;
+            return usesMithrilArrowsOnly()
+                    ? Rs2Bank.count(MITHRIL_ARROW_ID) > 0
+                    : Rs2Bank.count(IRON_ARROW_ID) > 0 || Rs2Bank.count(MITHRIL_ARROW_ID) > 0;
         return Rs2Bank.count(MIND_RUNE_ID) > 0;
     }
 
@@ -563,6 +669,8 @@ public class SelfSufficientStartup {
     }
 
     private String ammoToWield() {
+        if (usesMithrilArrowsOnly())
+            return Rs2Inventory.hasItem(MITHRIL_ARROW_NAME) ? MITHRIL_ARROW_NAME : null;
         if (hasWillowOrBetterBowEquipped() && Rs2Inventory.hasItem(MITHRIL_ARROW_NAME))
             return MITHRIL_ARROW_NAME;
         if (Rs2Inventory.hasItem(IRON_ARROW_NAME))
@@ -575,6 +683,15 @@ public class SelfSufficientStartup {
             if (!Rs2Inventory.hasItem(IRON_ARROW_NAME))
                 return false;
             Rs2Inventory.interact(IRON_ARROW_NAME, "Wield");
+            Global.sleep(400, 700);
+            return true;
+        }
+        if (usesMithrilArrowsOnly()) {
+            if (Rs2Equipment.isWearing(MITHRIL_ARROW_ID))
+                return false;
+            if (!Rs2Inventory.hasItem(MITHRIL_ARROW_NAME))
+                return false;
+            Rs2Inventory.interact(MITHRIL_ARROW_NAME, "Wield");
             Global.sleep(400, 700);
             return true;
         }
@@ -853,19 +970,33 @@ public class SelfSufficientStartup {
         if (isRanged()) {
             if (!Rs2Equipment.isWearing(wantBowId()))
                 return false;
+            boolean adamantChainbody = equipAdamantChainbody();
+            boolean greenDhideChaps = equipGreenDhideChaps();
+            boolean greenDhideVambraces = equipGreenDhideVambraces();
             for (String name : kit()) {
                 int id = gearIdForName(name);
                 if (isBowName(name)) continue;
                 if (isHeadSlotItem(id, name)) continue;
-                if (name.equals("Studded body") && defenceLvl() < 20) continue;
-                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
-                if (name.equals("Leather body") && defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)) continue;
-                if (name.equals("Leather chaps") && rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)) continue;
+                if (name.equals("Studded body") && (adamantChainbody || defenceLvl() < 20)) continue;
+                if (name.equals("Studded chaps") && (greenDhideChaps || rangedLvl() < 20)) continue;
+                if (name.equals("Leather body") && (adamantChainbody
+                        || (defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)))) continue;
+                if (name.equals("Leather chaps") && (greenDhideChaps
+                        || (rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)))) continue;
+                if (name.equals("Leather vambraces") && greenDhideVambraces) continue;
                 if (!Rs2Equipment.isWearing(name))
                     return false;
             }
+            if (adamantChainbody && !Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID))
+                return false;
+            if (greenDhideChaps && !Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID))
+                return false;
+            if (greenDhideVambraces && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
+                return false;
             if (!isHeadGearSatisfied())
                 return false;
+            if (usesMithrilArrowsOnly())
+                return Rs2Equipment.isWearing(MITHRIL_ARROW_ID);
             return Rs2Equipment.isWearing(IRON_ARROW_ID)
                     || (hasWillowOrBetterBowEquipped() && Rs2Equipment.isWearing(MITHRIL_ARROW_ID));
         }
@@ -1085,6 +1216,12 @@ public class SelfSufficientStartup {
 
         int[] ids = gearIds();
         String[] names = gearNames();
+        boolean bankAdamantChainbody = wantsAdamantChainbody()
+                && (Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME));
+        boolean bankGreenDhideChaps = wantsGreenDhides()
+                && (Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME));
+        boolean bankGreenDhideVambraces = wantsGreenDhides()
+                && (Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME));
         for (int i = 0; i < ids.length; i++) {
             int id = ids[i];
             String name = names[i];
@@ -1094,10 +1231,13 @@ public class SelfSufficientStartup {
                 if (id != wantBowId())
                     continue;
             } else if (isRanged()) {
-                if (name.equals("Studded body") && defenceLvl() < 20) continue;
-                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
-                if (name.equals("Leather body") && defenceLvl() >= 20 && (Rs2Bank.hasItem(1133) || Rs2Equipment.isWearing(1133))) continue;
-                if (name.equals("Leather chaps") && rangedLvl() >= 20 && (Rs2Bank.hasItem(1097) || Rs2Equipment.isWearing(1097))) continue;
+                if (name.equals("Studded body") && (bankAdamantChainbody || defenceLvl() < 20)) continue;
+                if (name.equals("Studded chaps") && (bankGreenDhideChaps || rangedLvl() < 20)) continue;
+                if (name.equals("Leather body") && (bankAdamantChainbody
+                        || (defenceLvl() >= 20 && (Rs2Bank.hasItem(1133) || Rs2Equipment.isWearing(1133))))) continue;
+                if (name.equals("Leather chaps") && (bankGreenDhideChaps
+                        || (rangedLvl() >= 20 && (Rs2Bank.hasItem(1097) || Rs2Equipment.isWearing(1097))))) continue;
+                if (name.equals("Leather vambraces") && bankGreenDhideVambraces) continue;
             }
             if (Rs2Bank.count(id) <= 0 && !Rs2Bank.hasItem(name))
                 continue;
@@ -1108,6 +1248,10 @@ public class SelfSufficientStartup {
             Global.sleepUntil(() -> Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name), 2500);
         }
 
+        withdrawOptionalRangedUpgrade(ADAMANT_CHAINBODY_NAME, ADAMANT_CHAINBODY_ID, bankAdamantChainbody);
+        withdrawOptionalRangedUpgrade(GREEN_DHIDE_CHAPS_NAME, GREEN_DHIDE_CHAPS_ID, bankGreenDhideChaps);
+        withdrawOptionalRangedUpgrade(GREEN_DHIDE_VAMBRACES_NAME, GREEN_DHIDE_VAMBRACES_ID, bankGreenDhideVambraces);
+
         if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID)
                 && !Rs2Inventory.hasItem(BLUE_PARTYHAT_ID) && Rs2Bank.count(BLUE_PARTYHAT_ID) > 0
                 && !Rs2Inventory.isFull()) {
@@ -1117,7 +1261,8 @@ public class SelfSufficientStartup {
         }
 
         if (isRanged()) {
-            withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
+            if (!usesMithrilArrowsOnly())
+                withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
             withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, IRON_ARROW_TARGET);
         } else {
             withdrawSupplyFromBank(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
@@ -1144,6 +1289,18 @@ public class SelfSufficientStartup {
         int take = Math.min(need, bankQty);
         Rs2Bank.withdrawX(id, take);
         Global.sleepUntil(() -> qtyOf(id, name) >= have + take, 3000);
+    }
+
+    private void withdrawOptionalRangedUpgrade(String name, int id, boolean wanted) {
+        if (!wanted || !Rs2Bank.isOpen() || Rs2Inventory.isFull())
+            return;
+        if (Rs2Inventory.hasItem(id) || Rs2Equipment.isWearing(id))
+            return;
+        if (!Rs2Bank.hasItem(id) && !Rs2Bank.hasItem(name))
+            return;
+        log.info("[SS] BANK: withdrawing optional ranged upgrade {}", name);
+        Rs2Bank.withdrawX(id, 1);
+        Global.sleepUntil(() -> Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name), 2500);
     }
 
     private void doBankItems() {
@@ -1749,17 +1906,83 @@ public class SelfSufficientStartup {
     }
 
     private void doBuyArrows(long now) {
-        if (ironArrows() < IRON_ARROW_TARGET
+        if (!usesMithrilArrowsOnly() && ironArrows() < IRON_ARROW_TARGET
                 && buyAmmoStep(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_BUY_PRICE, IRON_ARROW_TARGET, now))
             return;
-        if (buyAmmoStep(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, MITHRIL_ARROW_BUY_PRICE, Integer.MAX_VALUE, now))
+        if (buyAmmoStep(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, MITHRIL_ARROW_BUY_PRICE, mithrilArrowBuyLimit(), now))
             return;
+        if (buyOptionalRangedUpgradeStep(now))
+            return;
+        Rs2GrandExchange.collectAllToInventory();
+        Global.sleep(300, 500);
         Rs2GrandExchange.closeExchange();
         Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
         this.equipGearWithdrawn = false;
         this.phase = Phase.EQUIP_GEAR;
         log.info("[SS] BUY_AMMO complete (iron {}, mithril {}, coins left {}), moving to EQUIP_GEAR",
                 ironArrows(), mithrilArrows(), coins());
+    }
+
+    private String nextOptionalRangedUpgradeToBuy() {
+        for (String name : optionalRangedUpgrades()) {
+            if (this.gearGaveUp.contains(name))
+                continue;
+            if (ownsOrWears(name, optionalRangedUpgradeId(name)))
+                continue;
+            return name;
+        }
+        return null;
+    }
+
+    private boolean buyOptionalRangedUpgradeStep(long now) {
+        String name = nextOptionalRangedUpgradeToBuy();
+        if (name == null)
+            return false;
+        int id = optionalRangedUpgradeId(name);
+        boolean active = geBuyActive(id);
+        boolean placed = this.gearOfferPlaced.getOrDefault(name, false);
+        long at = this.gearOfferAt.getOrDefault(name, 0L);
+        int base = optionalRangedUpgradePrice(name);
+        int price = this.gearPriceOverride.getOrDefault(name, base);
+        int maxPrice = base + GEAR_MAX_BUMP;
+        if (active) {
+            if (placed && now - at > GEAR_FILL_WAIT_MS && price < maxPrice) {
+                int nextPrice = Math.min(maxPrice, price + 1);
+                log.warn("[SS] BUY_AMMO: optional {} @ {} did not fill in {}s - cancelling, trying {}",
+                        name, price, GEAR_FILL_WAIT_MS / 1000, nextPrice);
+                Rs2GrandExchange.abortAllOffers(false);
+                Global.sleep(800, 1200);
+                Rs2GrandExchange.collectAllToInventory();
+                Global.sleep(500, 800);
+                this.gearPriceOverride.put(name, nextPrice);
+                this.gearOfferPlaced.put(name, false);
+                return true;
+            }
+            if (placed && now - at > GEAR_FILL_WAIT_MS * 3) {
+                log.warn("[SS] BUY_AMMO: optional {} never filled at {} - skipping", name, price);
+                this.gearGaveUp.add(name);
+                return true;
+            }
+            Global.sleep(500, 800);
+            return true;
+        }
+        if (placed && now - at < 4000L) {
+            Global.sleep(500, 800);
+            return true;
+        }
+        this.gearOfferPlaced.put(name, false);
+        int coins = coins();
+        if (coins < price) {
+            log.info("[SS] BUY_AMMO: only {} coins left after mithril arrows - skipping optional {}", coins, name);
+            this.gearGaveUp.add(name);
+            return true;
+        }
+        log.info("[SS] BUY_AMMO: placing optional upgrade buy offer for {} @ {} ({} coins left)", name, price, coins);
+        Rs2GrandExchange.buyItem(name, price, 1);
+        this.gearOfferPlaced.put(name, true);
+        this.gearOfferAt.put(name, now);
+        Global.sleep(600, 900);
+        return true;
     }
 
     private boolean buyRuneStep(int id, String name, int target, long now) {
@@ -1975,11 +2198,32 @@ public class SelfSufficientStartup {
                 int id = gearIdForName(name);
                 if (isBowName(name) || isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
                     continue;
-                if (name.equals("Studded body") && defenceLvl() < 20) continue;
-                if (name.equals("Studded chaps") && rangedLvl() < 20) continue;
-                if (name.equals("Leather body") && defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)) continue;
-                if (name.equals("Leather chaps") && rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)) continue;
+                if (name.equals("Studded body") && (equipAdamantChainbody() || defenceLvl() < 20)) continue;
+                if (name.equals("Studded chaps") && (equipGreenDhideChaps() || rangedLvl() < 20)) continue;
+                if (name.equals("Leather body") && (equipAdamantChainbody()
+                        || (defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)))) continue;
+                if (name.equals("Leather chaps") && (equipGreenDhideChaps()
+                        || (rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)))) continue;
+                if (name.equals("Leather vambraces") && equipGreenDhideVambraces()) continue;
                 Rs2Inventory.wear(name);
+                Global.sleep(400, 700);
+                return true;
+            }
+            if (equipAdamantChainbody() && !Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID)
+                    && Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID)) {
+                Rs2Inventory.wear(ADAMANT_CHAINBODY_ID);
+                Global.sleep(400, 700);
+                return true;
+            }
+            if (equipGreenDhideChaps() && !Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID)
+                    && Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID)) {
+                Rs2Inventory.wear(GREEN_DHIDE_CHAPS_ID);
+                Global.sleep(400, 700);
+                return true;
+            }
+            if (equipGreenDhideVambraces() && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID)
+                    && Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID)) {
+                Rs2Inventory.wear(GREEN_DHIDE_VAMBRACES_ID);
                 Global.sleep(400, 700);
                 return true;
             }
@@ -2578,7 +2822,8 @@ public class SelfSufficientStartup {
     }
 
     private void lootOwnArrow() {
-        int itemId = (hasWillowOrBetterBowEquipped() && mithrilArrows() > 0) ? MITHRIL_ARROW_ID : IRON_ARROW_ID;
+        int itemId = (usesMithrilArrowsOnly() || (hasWillowOrBetterBowEquipped() && mithrilArrows() > 0))
+                ? MITHRIL_ARROW_ID : IRON_ARROW_ID;
         Rs2TileItemModel arrow = Microbot.getRs2TileItemCache().query()
                 .withId(itemId)
                 .where(Rs2TileItemModel::isOwned)
