@@ -447,6 +447,28 @@ public class SelfSufficientStartup {
         return totalCoinPurse() + totalTalismanGpValue() >= estimatedRequiredStartupCoins();
     }
 
+    private int requiredStartupCoins() {
+        return this.endgame ? endgameRuneCost() : estimatedRequiredStartupCoins();
+    }
+
+    private boolean hasEnoughCoinsForStartup() {
+        return totalCoinPurse() >= requiredStartupCoins();
+    }
+
+    private void withdrawStartupCoins() {
+        if (!Rs2Bank.isOpen())
+            return;
+        int required = requiredStartupCoins();
+        if (coins() >= required)
+            return;
+        int bankCoins = Rs2Bank.count("Coins");
+        if (bankCoins <= 0)
+            return;
+        log.info("[SS] Withdrawing {} banked coin(s) for GE purchases (required ~{})", bankCoins, required);
+        Rs2Bank.withdrawAll("Coins");
+        Global.sleepUntil(() -> coins() >= required || !Rs2Bank.isOpen(), 3000);
+    }
+
     public void setTrainingStyle(TrainingStyle trainingStyle) {
         this.trainingStyle = trainingStyle == null ? TrainingStyle.MAGE : trainingStyle;
     }
@@ -864,7 +886,12 @@ public class SelfSufficientStartup {
                 this.restock, totalTalismanGpValue(), estimatedRequiredStartupCoins());
 
         if (fresh) {
-            if (noted > 0 && hasEnoughTalismansForStartup()) {
+            if (!this.farm && hasEnoughCoinsForStartup()) {
+                withdrawStartupCoins();
+                this.phase = Phase.WALK_TO_GE;
+                log.info("[SS] Enough coins ({} >= ~{}) - buying startup gear/supplies at the GE instead of farming talismans",
+                        totalCoinPurse(), requiredStartupCoins());
+            } else if (noted > 0 && hasEnoughTalismansForStartup()) {
                 this.phase = Phase.WALK_TO_GE;
             } else if (noted > 0 || talismans > 0) {
                 this.phase = talismans >= batchTarget() ? Phase.BANK_NOTE_BATCH : Phase.FARM_TALISMANS;
@@ -876,6 +903,11 @@ public class SelfSufficientStartup {
         } else if (allGearOwned && suppliesAvailable) {
             this.equipGearWithdrawn = false;
             this.phase = Phase.EQUIP_GEAR;
+        } else if (!this.farm && hasEnoughCoinsForStartup()) {
+            withdrawStartupCoins();
+            this.phase = Phase.WALK_TO_GE;
+            log.info("[SS] Enough coins ({} >= ~{}) - buying startup gear/supplies at the GE instead of farming talismans",
+                    totalCoinPurse(), requiredStartupCoins());
         } else if (allGearOwned && coinsNow >= 40) {
             this.phase = Phase.BUY_RUNES;
         } else if (!allGearOwned && coinsNow > 0) {
@@ -905,7 +937,9 @@ public class SelfSufficientStartup {
             return true;
         if (id > 0 && (Rs2Inventory.hasItem(id) || Rs2Equipment.isWearing(id)))
             return true;
-        return Rs2Bank.isOpen() && (Rs2Bank.hasItem(name) || (id > 0 && Rs2Bank.hasItem(id)));
+        // Bank cache stays available after the bank closes, so banked gear still counts as owned
+        // when the startup requirement is recalculated on the way to the GE.
+        return Rs2Bank.hasItem(name) || (id > 0 && Rs2Bank.hasItem(id));
     }
 
     private boolean hasGearAnywhere(String name, int id) {
@@ -1173,6 +1207,10 @@ public class SelfSufficientStartup {
         log.info("[SS] BANK_CHECK complete: style={} coins={} talismanGp={} required~{}",
                 this.trainingStyle, totalCoinPurse(), totalTalismanGpValue(), estimatedRequiredStartupCoins());
         detectAndSetPhase();
+        if (this.phase == Phase.GO_TO_DUKE && Rs2Bank.isOpen()) {
+            // About to leave the bank to farm talismans - carry any already-banked talismans with us as noted.
+            withdrawBankedTalismansAsNoted();
+        }
         if (Rs2Bank.isOpen() && this.phase != Phase.BANK_ITEMS && this.phase != Phase.BANK_NOTE_BATCH
                 && this.phase != Phase.EQUIP_GEAR) {
             Rs2Bank.closeBank();
