@@ -435,7 +435,8 @@ public class SelfSufficientStartup {
         if (isRanged()) {
             if (!usesMithrilArrowsOnly())
                 required += Math.max(0, IRON_ARROW_TARGET - ironArrows()) * IRON_ARROW_BUY_PRICE;
-            required += 500 * MITHRIL_ARROW_BUY_PRICE;
+            int mithrilHeld = mithrilArrows() + (Rs2Bank.isOpen() ? Rs2Bank.count(MITHRIL_ARROW_ID) : 0);
+            required += Math.max(0, MITHRIL_ARROW_BUY_LIMIT - mithrilHeld) * MITHRIL_ARROW_BUY_PRICE;
         } else {
             required += Math.max(0, MIND_RUNE_TARGET - mindRunes()) * MIND_RUNE_BUY_PRICE;
             if (!isMageClanWarsEndgame())
@@ -1267,13 +1268,14 @@ public class SelfSufficientStartup {
                 && (Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME));
         boolean bankGreenDhideVambraces = wantsGreenDhides()
                 && (Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME));
+        boolean keepRangedUpgradeBows = isRanged() && !isRangedClanWarsEndgame();
         for (int i = 0; i < ids.length; i++) {
             int id = ids[i];
             String name = names[i];
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id))
                 continue;
             if (isBowName(name)) {
-                if (id != wantBowId())
+                if (!keepRangedUpgradeBows && id != wantBowId())
                     continue;
             } else if (isRanged()) {
                 if (name.equals("Studded body") && (bankAdamantChainbody || defenceLvl() < 20)) continue;
