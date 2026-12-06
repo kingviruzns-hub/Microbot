@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.41";
+	static final String VERSION = "1.0.43";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -172,7 +172,7 @@ public class ViruzFFABotScript extends Script
 	private static final WorldPoint DRAG_WEST_PRE = new WorldPoint(3317, 4761, 0);
 	private static final WorldPoint DRAG_EAST = new WorldPoint(3376, 4762, 0);
 	private static final WorldPoint DRAG_WEST = new WorldPoint(3277, 4762, 0);
-	private static final int DRAG_ROW_MIN_Y = 4760;
+	private static final int DRAG_ROW_MIN_Y = 4761;
 	private static final int DRAG_ROW_MAX_Y = 4767;
 	private static final int DRAG_SAFE_ZONE_Y = 4758;
 	private static final int DRAG_ARRIVE_DISTANCE = 2;
@@ -1968,6 +1968,11 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 
+			if (!this.isTargetAttackableNow(target, localName, localInSafeZone)) {
+				this.status = "Target entered safe zone or is already fighting - scanning for next target";
+				return;
+			}
+
 			boolean interacted = false;
 			if (playerExists(target) && distanceBetween(localPlayer, target) <= MAX_TARGET_DISTANCE) {
 				boolean onScreen = isPlayerOnScreen(target);
@@ -2181,6 +2186,14 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private boolean isAttackerOfBluePhat(Rs2PlayerModel p) {
+		if (!playerExists(p)) return false;
+		String attackerName = normalizeActorName(p.getName());
+		if (attackerName.isEmpty()) return false;
+		// Protect BluePhats is enabled here, so never attack another listed BluePhat -
+		// even when they are fighting one of the players we protect.
+		if (this.protectBluePhatsEnabled && this.bluePhatNames.contains(attackerName)) {
+			return false;
+		}
 		Actor interacting = p.getInteracting();
 		if (!(interacting instanceof Player)) return false;
 		String targetName = interacting.getName();
@@ -2506,6 +2519,12 @@ public class ViruzFFABotScript extends Script
 		}
 		this.dragLastAttackAtMs = now;
 
+		String localName = normalizeActorName(local.getName());
+		if (!this.isTargetAttackableNow(target, localName, false)) {
+			abortDragMode("target is no longer attackable in single combat");
+			return;
+		}
+
 		boolean landed;
 		if (this.dragForceAttack || this.notInteractingWith(this.dragTargetKey)) {
 			this.dragForceAttack = false;
@@ -2785,10 +2804,6 @@ public class ViruzFFABotScript extends Script
 		if (playerName.isEmpty()) {
 			return false;
 		}
-		WorldPoint playerTile = player.getWorldLocation();
-		if (playerTile == null) {
-			return false;
-		}
 		boolean isDifferentPlayer = !playerName.equals(localName);
 		boolean isMatch = this.attackSet.contains(playerName);
 		boolean isNotMiaSuspended = !isMiaSuspended(playerName);
@@ -2796,14 +2811,6 @@ public class ViruzFFABotScript extends Script
 		boolean isNotClanMember = !this.clanMembers.contains(playerName);
 		boolean isNotLureBot = !isLureBot(playerName);
 		boolean isNotStaffOfAirOnly = !isStaffOfAirOnly(player);
-		boolean isInFfaArea = this.IN_FFA.contains(playerTile);
-		boolean isOutsideSafeZone =
-				!this.SAFE_ZONE.contains(playerTile) && !localInSafeZone;
-		Actor interacting = player.getInteracting();
-		boolean isNotInCombatOrMulti =
-				!isPlayerInCombat(player)
-						|| (interacting instanceof Player && interacting.getName() != null
-						&& interacting.getName().toLowerCase(Locale.ROOT).trim().equals(localName));
 		boolean isWithinMaxDistance = distanceBetween(localPlayer, player) <= MAX_TARGET_DISTANCE;
 		return isMatch
 				&& isDifferentPlayer
@@ -2812,11 +2819,39 @@ public class ViruzFFABotScript extends Script
 				&& isNotClanMember
 				&& isNotLureBot
 				&& isNotStaffOfAirOnly
-				&& isInFfaArea
 				&& isWithinMaxDistance
-				&& isOutsideSafeZone
-				&& isNotInCombatOrMulti;
+				&& this.isTargetAttackableNow(player, localName, localInSafeZone);
 	}
+
+	/**
+	 * Re-checks the state that can change between target selection and the attack click.
+	 * A target inside the safe zone is never attackable. A target already fighting someone
+	 * else is only attackable in the multi-combat zone; in single combat we let the caller
+	 * rescan for a different target instead of retrying an unsafe attack.
+	 */
+	private boolean isTargetAttackableNow(Rs2PlayerModel target, String localName, boolean localInSafeZone) {
+		if (!playerExists(target)) {
+			return false;
+		}
+		WorldPoint targetTile = target.getWorldLocation();
+		if (targetTile == null) {
+			return false;
+		}
+		if (localInSafeZone || this.SAFE_ZONE.contains(targetTile)) {
+			return false;
+		}
+		if (!this.IN_FFA.contains(targetTile)) {
+			return false;
+		}
+		Actor interacting = target.getInteracting();
+		boolean interactingWithLocal = interacting instanceof Player
+				&& interacting.getName() != null
+				&& interacting.getName().toLowerCase(Locale.ROOT).trim().equals(localName);
+		if (interactingWithLocal) {
+			return true;
+		}
+        return !isPlayerInCombat(target) || this.AT_MULTI.contains(targetTile);
+    }
 
 	private boolean isTargetOnCooldown(String targetName) {
 		if (targetName == null) return false;

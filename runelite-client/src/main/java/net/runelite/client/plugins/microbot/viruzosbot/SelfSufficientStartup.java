@@ -116,7 +116,7 @@ public class SelfSufficientStartup {
     private static final int MITHRIL_ARROW_ID = 888;
     private static final String IRON_ARROW_NAME = "Iron arrow";
     private static final String MITHRIL_ARROW_NAME = "Mithril arrow";
-    private static final int IRON_ARROW_TARGET = 500;
+    private static final int IRON_ARROW_TARGET = 1000;
     private static final int MITHRIL_ARROW_BUY_LIMIT = 1500;
     private static final int CLAN_WARS_MITHRIL_ARROW_BUY_LIMIT = 2000;
     private static final int IRON_ARROW_BUY_PRICE = 5;
@@ -186,7 +186,7 @@ public class SelfSufficientStartup {
 
     private static final int ENDGAME_MIND_RUNE_TARGET = 6000;
 
-    private static final int ENDGAME_COIN_BUFFER = 2000;
+    private static final int ENDGAME_COIN_BUFFER = 1000;
 
     private static final int WATER_RUNE_TARGET = 2000;
 
@@ -224,13 +224,13 @@ public class SelfSufficientStartup {
 
     private static final int DEFENSIVE_CASTING_ON = 1;
 
-    private static final int TALISMAN_SELL_PRICE = 130;
+    private static final int TALISMAN_SELL_PRICE = 120;
 
-    private static final int TALISMAN_SELL_STEP = 3;
+    private static final int TALISMAN_SELL_STEP = 5;
 
-    private static final int TALISMAN_SELL_MIN_PRICE = 105;
+    private static final int TALISMAN_SELL_MIN_PRICE = 80;
 
-    private static final long TALISMAN_SELL_WAIT_MS = 15000L;
+    private static final long TALISMAN_SELL_WAIT_MS = 8000L;
 
     private static final WorldPoint CLAN_WARS_TILE = new WorldPoint(3150, 3635, 0);
 
@@ -260,9 +260,9 @@ public class SelfSufficientStartup {
 
     private static final int[] MINIGAME_TELEPORT_GRAPHICS = new int[]{800, 802, 803, 804};
 
-    static int TALISMAN_BATCHES = 6;
+    static int TALISMAN_BATCHES = 12;
 
-    static final int RESTOCK_BATCHES = 4;
+    static final int RESTOCK_BATCHES = 10;
 
     private static final int PICKUP_MAX_MISSES_PER_PASS = 5;
 
@@ -438,7 +438,8 @@ public class SelfSufficientStartup {
             required += 500 * MITHRIL_ARROW_BUY_PRICE;
         } else {
             required += Math.max(0, MIND_RUNE_TARGET - mindRunes()) * MIND_RUNE_BUY_PRICE;
-            required += Math.max(0, WATER_RUNE_TARGET - waterRunes()) * WATER_RUNE_BUY_PRICE;
+            if (!isMageClanWarsEndgame())
+                required += Math.max(0, WATER_RUNE_TARGET - waterRunes()) * WATER_RUNE_BUY_PRICE;
         }
         return required + 500;
     }
@@ -537,19 +538,25 @@ public class SelfSufficientStartup {
         return false;
     }
 
-    private int mithrilArrowBuyLimit() {
+    private int mithrilArrowTarget() {
         return isRangedClanWarsEndgame()
                 ? CLAN_WARS_MITHRIL_ARROW_BUY_LIMIT
                 : MITHRIL_ARROW_BUY_LIMIT;
     }
 
-    private boolean isRangedClanWarsEndgame() {
-        if (!isRanged())
-            return false;
+    private boolean isClanWarsEndgame() {
         return this.endgame
                 || isAtClanWarsArea()
                 || isClanWarsReady()
                 || (this.restock && !this.resumeTrainingAfterRestock && !trainNeeded());
+    }
+
+    private boolean isRangedClanWarsEndgame() {
+        return isRanged() && isClanWarsEndgame();
+    }
+
+    private boolean isMageClanWarsEndgame() {
+        return !isRanged() && isClanWarsEndgame();
     }
 
     private boolean wantsAdamantChainbody() {
@@ -1301,10 +1308,11 @@ public class SelfSufficientStartup {
         if (isRanged()) {
             if (!usesMithrilArrowsOnly())
                 withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
-            withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, IRON_ARROW_TARGET);
+            withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, mithrilArrowTarget());
         } else {
             withdrawSupplyFromBank(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
-            withdrawSupplyFromBank(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
+            if (!isMageClanWarsEndgame())
+                withdrawSupplyFromBank(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
             if (magicLvl() >= WATER_BOLT_MAGIC_LEVEL)
                 withdrawSupplyFromBank(CHAOS_RUNE_ID, CHAOS_RUNE_NAME, CHAOS_RUNE_TARGET);
             if (magicLvl() >= TELEKINETIC_GRAB_MAGIC_LEVEL)
@@ -1905,7 +1913,7 @@ public class SelfSufficientStartup {
             doBuyArrows(now);
             return;
         }
-        if (this.endgame) {
+        if (isMageClanWarsEndgame()) {
             doBuyEndgameRunes(now);
             return;
         }
@@ -1947,7 +1955,7 @@ public class SelfSufficientStartup {
         if (!usesMithrilArrowsOnly() && ironArrows() < IRON_ARROW_TARGET
                 && buyAmmoStep(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_BUY_PRICE, IRON_ARROW_TARGET, now))
             return;
-        if (buyAmmoStep(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, MITHRIL_ARROW_BUY_PRICE, mithrilArrowBuyLimit(), now))
+        if (buyAmmoStep(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, MITHRIL_ARROW_BUY_PRICE, mithrilArrowTarget(), now))
             return;
         if (buyOptionalRangedUpgradeStep(now))
             return;
