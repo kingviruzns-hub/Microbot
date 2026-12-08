@@ -167,7 +167,7 @@ public class ViruzFFABotScript extends Script
 	private final WorldArea SECOND_TOWER1 = new WorldArea(3364, 4812, 3, 6, 0);
 	private final WorldArea SECOND_TOWER2 = new WorldArea(3366, 4812, 4, 3, 0);
 	private final WorldArea SECOND_TOWER3 = new WorldArea(3369, 4806, 5, 9, 0);
-	private static final WorldPoint DRAG_HOME = new WorldPoint(3324, 4761, 0);
+	private static final WorldArea DRAG_HOME = new WorldArea(3318, 4760, 14, 6, 0);
 	private static final WorldPoint DRAG_EAST_PRE = new WorldPoint(3337, 4761, 0);
 	private static final WorldPoint DRAG_WEST_PRE = new WorldPoint(3317, 4761, 0);
 	private static final WorldPoint DRAG_EAST = new WorldPoint(3376, 4762, 0);
@@ -191,6 +191,7 @@ public class ViruzFFABotScript extends Script
 	private static final int DRAG_STEP_SLEEP_MAX_MS = 240;
 	private static final int OBSTACLE_AVOID_RADIUS = 2;
 	private static final long OBSTACLE_AVOID_COOLDOWN_MS = 60_000L;
+	private static final double DRAG_IMMEDIATE_ATTACK_CHANCE = 0.45;
 	@Getter
 	@Setter
 	private boolean attackEnabled = true;
@@ -1213,7 +1214,7 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private void initializeAreaMap() {
-		this.areaMap.put("Portal", new WorldArea(3319, 4760, 15, 6, 0));
+		this.areaMap.put("Portal", new WorldArea(3318, 4760, 14, 6, 0));
 		this.areaMap.put("Middle", new WorldArea(3324, 4770, 10, 7, 0));
 		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 5, 2, 0));
 		this.areaMap.put("Lava single", new WorldArea(3313, 4797, 6, 3, 0));
@@ -2342,21 +2343,31 @@ public class ViruzFFABotScript extends Script
 
 	private void beginDragMode(Rs2PlayerModel target, WorldPoint localTile) {
 		WorldPoint targetTile = target.getWorldLocation();
-		if (targetTile == null) return;
-		beginDragMode(target, localTile, targetTile.getX() < DRAG_HOME.getX(), false);
+		if (targetTile == null || localTile == null) return;
+		boolean dragFromCurrentTile = ThreadLocalRandom.current().nextDouble() < DRAG_IMMEDIATE_ATTACK_CHANCE;
+		int dragHomeCenterX = DRAG_HOME.getX() + (DRAG_HOME.getWidth() / 2);
+		boolean dragWest = dragFromCurrentTile
+				? chooseNearestDragSide(localTile)
+				: targetTile.getX() < dragHomeCenterX;
+		beginDragMode(target, localTile, dragWest, dragFromCurrentTile);
 	}
 
 	private void beginDragFromAttacker(Rs2PlayerModel attacker, WorldPoint localTile) {
 		WorldPoint attackerTile = attacker.getWorldLocation();
-		if (attackerTile == null) return;
-		boolean dragWest = chooseWestDrag(localTile.getX(), attackerTile.getX());
+		if (attackerTile == null || localTile == null) return;
+		boolean dragWest = chooseNearestDragSide(localTile);
 		beginDragMode(attacker, localTile, dragWest, true);
 	}
 
-	private boolean chooseWestDrag(int localX, int targetX) {
-		boolean west = targetX > localX;
-		if (targetX == localX) {
-			west = localX > DRAG_HOME.getX();
+	private boolean chooseNearestDragSide(WorldPoint localTile) {
+		int localX = localTile.getX();
+		int westDistance = Math.abs(localX - DRAG_WEST.getX());
+		int eastDistance = Math.abs(DRAG_EAST.getX() - localX);
+		boolean west;
+		if (westDistance == eastDistance) {
+			west = ThreadLocalRandom.current().nextBoolean();
+		} else {
+			west = westDistance < eastDistance;
 		}
 		int westRoom = localX - DRAG_WEST.getX();
 		int eastRoom = DRAG_EAST.getX() - localX;
