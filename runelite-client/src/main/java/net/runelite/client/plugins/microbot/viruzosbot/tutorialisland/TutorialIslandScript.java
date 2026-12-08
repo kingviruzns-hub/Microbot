@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import net.runelite.api.Actor;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.Skill;
+import net.runelite.api.coords.WorldArea;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
@@ -71,6 +72,7 @@ public class TutorialIslandScript extends Script
     private static final int GATE_REACH = 3;
     private static final int GATE_WALK_REACH = 2;
     private static final WorldPoint GATE_FALLBACK = new WorldPoint(3111, 9518, 0);
+    private static final WorldArea RAT_PEN_AREA = new WorldArea(3102, 9515, 9, 8, 0);
     private static final WorldPoint RAT_PEN_INSIDE_TILE = new WorldPoint(3106, 9518, 0);
     private static final WorldPoint RAT_PEN_OUTSIDE_TILE = new WorldPoint(3112, 9518, 0);
     // Just south of Vannaka, on the north side of the rat cage: the tutorial expects the
@@ -576,12 +578,23 @@ public class TutorialIslandScript extends Script
         sleepUntil(() -> hasAction(ratGate()), 3000);
     }
 
-    private void enterRatPen()
+    private boolean isInRatPen()
     {
+        WorldPoint playerLocation = Rs2Player.getWorldLocation();
+        return playerLocation != null && RAT_PEN_AREA.contains(playerLocation);
+    }
+
+    private boolean ensureInRatPen()
+    {
+        if (isInRatPen())
+        {
+            return true;
+        }
+
         WorldPoint playerLocation = Rs2Player.getWorldLocation();
         if (playerLocation == null)
         {
-            return;
+            return false;
         }
 
         WorldPoint gate = gatePos();
@@ -589,13 +602,13 @@ public class TutorialIslandScript extends Script
         {
             Rs2Walker.walkTo(gate, GATE_WALK_REACH);
             Rs2Player.waitForWalking();
-            return;
+            return isInRatPen();
         }
 
         openRatGate();
         Rs2Walker.walkTo(RAT_PEN_INSIDE_TILE, 1);
         Rs2Player.waitForWalking();
-        sleepUntil(() -> tutorialProgress() != 440, 5000);
+        return isInRatPen();
     }
 
     private boolean exitRatPen()
@@ -609,7 +622,6 @@ public class TutorialIslandScript extends Script
         WorldPoint gate = gatePos();
         if (playerLocation.distanceTo2D(gate) > GATE_REACH)
         {
-            // Move next to the gate from inside the pen (no closed door to cross yet).
             Rs2Walker.walkTo(gate, 1);
             Rs2Player.waitForWalking();
         }
@@ -665,6 +677,12 @@ public class TutorialIslandScript extends Script
 
     private void meleeRat()
     {
+
+        if (!ensureInRatPen())
+        {
+            return;
+        }
+
         Actor target = Rs2Player.getInteracting();
         if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
         {
@@ -676,6 +694,13 @@ public class TutorialIslandScript extends Script
 
     private void rangeRat()
     {
+
+        if (isInRatPen())
+        {
+            exitRatPen();
+            return;
+        }
+
         if (!Rs2Equipment.isWearing("Shortbow") && Rs2Inventory.hasItem("Shortbow"))
         {
             Rs2Tab.switchTo(InterfaceTab.INVENTORY);
@@ -1107,13 +1132,9 @@ public class TutorialIslandScript extends Script
                 walkAndTalk(npc);
             }
         }
-        else if (progress == 450 || progress == 460)
+        else if (progress >= 440 && progress <= 460)
         {
             meleeRat();
-        }
-        else if (progress == 440)
-        {
-            enterRatPen();
         }
         else if (progress == 430)
         {

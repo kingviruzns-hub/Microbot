@@ -261,3 +261,27 @@ Microbot.getClientThread().runOnClientThreadOptional(() -> Microbot.getClient().
 ```
 
 **Where this applies:** `Rs2GrandExchange`, `GrandExchangeWidget`, `Rs2Dialogue`, `Rs2Bank` X-amount prompts, and any helper reading chatbox prompts or GE offer state.
+
+## 15. Count and collect dropped items by ground-stack quantity, not per click
+
+Dropped items on the same tile merge into one `TileItem`. A single `Take` on that stack can collect many items at once, and `Rs2TileItemModel.getQuantity()` reports the stack size. Sum `getQuantity()` across the matching ground items (e.g. `.within(anchor, radius)`) to know how many are actually on the ground, and measure a pickup by the inventory-quantity delta, not by "one click == one item".
+
+**Why this matters:** A drop-and-re-collect loop incremented a hand-maintained `groundDropCount` by one per `Take` while a merged stack handed back several items. The counter drifted above reality, so the "batch complete" branch fired against an empty tile, failed three times, gave up, and re-dropped only one of the items it had actually picked up — the loop never reached a full inventory. Drive thresholds and retries from the real ground quantity; re-sync after every drop/pickup pass.
+
+**Pattern to follow:**
+
+```java
+int onGround = Microbot.getRs2TileItemCache().query()
+        .withId(itemId)
+        .within(DROP_TILE, radius)
+        .toList().stream()
+        .mapToInt(Rs2TileItemModel::getQuantity)
+        .sum();
+
+int before = Rs2Inventory.itemQuantity(itemId);
+if (groundItem.click("Take") && sleepUntil(() -> Rs2Inventory.itemQuantity(itemId) > before, 2000)) {
+    int picked = Rs2Inventory.itemQuantity(itemId) - before; // not 1
+}
+```
+
+**Where this applies:** Any drop/pickup batching loop, including `SelfSufficientStartup`'s Duke Horacio air-talisman farm, and any helper that tracks ground loot with its own counter.

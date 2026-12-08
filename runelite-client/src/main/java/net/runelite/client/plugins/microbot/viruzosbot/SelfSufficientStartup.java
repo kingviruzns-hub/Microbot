@@ -268,6 +268,16 @@ public class SelfSufficientStartup {
 
     private static final int PICKUP_MAX_FAILED_PASSES = 3;
 
+    // Ground talismans dropped on the same tile merge into one stacked ground item. Count and move
+    // them by quantity, never per click, otherwise the pile and the inventory drift apart.
+    private static final int GROUND_PICKUP_RADIUS = 3;
+
+    // Safety net only: re-drop the pile well before anything can despawn. Adding to a stack already
+    // refreshes it, so this only matters when farming stalls for a while.
+    private static final long GROUND_REFRESH_INTERVAL_MS = 90000L;
+
+    private static final long DUKE_DIALOGUE_TIMEOUT_MS = 20000L;
+
     private static final int[] KEEP_ITEM_IDS = new int[]{
             MIND_RUNE_ID, WATER_RUNE_ID, CHAOS_RUNE_ID, DEATH_RUNE_ID, LAW_RUNE_ID, RUNE_MED_HELM_ID,
             MAGE_HEAD_ID, BLUE_PARTYHAT_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731
@@ -357,6 +367,8 @@ public class SelfSufficientStartup {
     private int dropsSinceLastRefresh = 0;
 
     private int pickupRetryCount = 0;
+
+    private long lastGroundRefreshAt = 0L;
 
     private int clanWarsTeleportTries = 0;
 
@@ -750,6 +762,7 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
+        this.lastGroundRefreshAt = 0L;
         this.restock = false;
         this.farm = false;
         this.endgame = false;
@@ -846,6 +859,7 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
+        this.lastGroundRefreshAt = 0L;
         resetMarketState();
         this.phase = Phase.GO_TO_DUKE;
         log.info("[SS] FARM cycle restarted - moving to GO_TO_DUKE");
@@ -875,6 +889,7 @@ public class SelfSufficientStartup {
             this.groundDropCount = 0;
             this.dropsSinceLastRefresh = 0;
             this.pickupRetryCount = 0;
+            this.lastGroundRefreshAt = 0L;
             return;
         }
         int talismans = Rs2Inventory.count(AIR_TALISMAN_ID);
@@ -933,6 +948,7 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
+        this.lastGroundRefreshAt = 0L;
     }
 
     private boolean ownsOrWears(String name) {
@@ -1402,156 +1418,235 @@ public class SelfSufficientStartup {
 
     private long lastDukeDialogueEnd = 0L;
 
+    private int groundTalismanQuantity() {
+        List<Rs2TileItemModel> items = Microbot.getRs2TileItemCache().query()
+                .withId(AIR_TALISMAN_ID)
+                .within(DROP_TILE, GROUND_PICKUP_RADIUS)
+                .toList();
+        int total = 0;
+        for (Rs2TileItemModel item : items) {
+            if (item != null && item.getQuantity() > 0)
+                total += item.getQuantity();
+        }
+        return total;
+    }
+
     private void doFarmTalismans() {
+        if (Rs2Dialogue.isInDialogue()) {
+            advanceDukeDialogue();
+            return;
+        }
         int target = batchTarget();
-        int invCount = Rs2Inventory.count(AIR_TALISMAN_ID);
-        if (Rs2Inventory.isFull() && invCount > 0 && this.groundDropCount == 0) {
-            log.info("[SS] FARM_TALISMANS: inventory full with {} unnoted talismans - banking/noting", invCount);
-            this.phase = Phase.BANK_NOTE_BATCH;
-            return;
-        }
-        if (invCount + this.groundDropCount >= target && this.groundDropCount > 0) {
-            log.info("[SS] FARM_TALISMANS: batch coverable (inv={} + ground={} >= target={}), final pickup", invCount, this.groundDropCount, target);
-            pickupAllDropped(true);
-            int newInvCount = Rs2Inventory.count(AIR_TALISMAN_ID);
-            if (newInvCount >= target || (Rs2Inventory.isFull() && newInvCount > 0)) {
-                this.phase = Phase.BANK_NOTE_BATCH;
-                log.info("[SS] FARM_TALISMANS: {} talismans ready for bank/noting", newInvCount);
-            } else {
-                log.info("[SS] FARM_TALISMANS: final pickup partial (inv={} groundLeft={}), will retry next tick", newInvCount, this.groundDropCount);
-            }
-            return;
-        }
-        if (invCount >= target || (Rs2Inventory.isFull() && invCount > 0)) {
+        int invCount = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+        int onGround = groundTalismanQuantity();
+        this.groundDropCount = onGround;
+
+        if (invCount >= target) {
             this.phase = Phase.BANK_NOTE_BATCH;
             log.info("[SS] FARM_TALISMANS: inventory holds {} talismans, moving to BANK_NOTE_BATCH", invCount);
             return;
         }
-        if (this.dropsSinceLastRefresh >= 4) {
-            log.info("[SS] FARM_TALISMANS: refreshing {} ground talisman(s) (total on ground: {})", this.dropsSinceLastRefresh, this.groundDropCount);
-            pickupAllDropped(false);
-            return;
-        }
-        if (Rs2Inventory.hasItem(AIR_TALISMAN_ID)) {
-            Rs2Walker.walkTo(DROP_TILE);
-            Global.sleepUntil(() -> DROP_TILE.equals(Rs2Player.getWorldLocation()), 3000);
-            int before = Rs2Inventory.count(AIR_TALISMAN_ID);
-            Rs2Inventory.drop(AIR_TALISMAN_ID);
-            boolean dropped = Global.sleepUntil(() -> (Rs2Inventory.count(AIR_TALISMAN_ID) < before), 2000);
-            if (dropped) {
-                this.groundDropCount++;
-                this.dropsSinceLastRefresh++;
-                log.info("[SS] FARM_TALISMANS: dropped 1, groundDropCount={} dropsSinceLastRefresh={}", this.groundDropCount, this.dropsSinceLastRefresh);
+
+        if (onGround > 0 && invCount + onGround >= target) {
+            log.info("[SS] FARM_TALISMANS: batch coverable (inv={} + ground={} >= target={}), collecting",
+                    invCount, onGround, target);
+            pickupAllDropped(true);
+            int newInvCount = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+            if (newInvCount >= target || Rs2Inventory.isFull()) {
+                this.phase = Phase.BANK_NOTE_BATCH;
+                log.info("[SS] FARM_TALISMANS: {} talismans ready for bank/noting", newInvCount);
+            } else {
+                log.info("[SS] FARM_TALISMANS: collect partial (inv={} groundLeft={}), retrying next tick",
+                        newInvCount, groundTalismanQuantity());
             }
             return;
         }
-        if (System.currentTimeMillis() - this.lastDukeDialogueEnd < 4000L && !Rs2Dialogue.isInDialogue()) {
-            Global.sleepUntil(() -> Rs2Inventory.hasItem(1438), 3000);
-            return;
-        }
-        if (!Rs2Dialogue.isInDialogue()) {
-            Rs2NpcModel duke = Microbot.getRs2NpcCache().query().withId(DUKE_NPC_ID).nearest();
-            if (duke == null) {
-                log.warn("[SS] FARM_TALISMANS: Duke not found");
-                Global.sleep(300, 500);
+
+        long now = System.currentTimeMillis();
+        if (onGround > 0) {
+            if (this.lastGroundRefreshAt == 0L) {
+                this.lastGroundRefreshAt = now;
+            } else if (now - this.lastGroundRefreshAt >= GROUND_REFRESH_INTERVAL_MS) {
+                log.info("[SS] FARM_TALISMANS: refreshing {} ground talisman(s)", onGround);
+                pickupAllDropped(false);
                 return;
             }
-            duke.click("Talk-to");
-            Global.sleepUntil(Rs2Dialogue::isInDialogue, 6000);
-            if (!Rs2Dialogue.isInDialogue())
-                return;
         }
+
+        if (invCount > 0) {
+            dropTalismans();
+            return;
+        }
+
+        if (Rs2Inventory.isFull()) {
+            this.phase = Phase.BANK_NOTE_BATCH;
+            log.info("[SS] FARM_TALISMANS: inventory full with nothing to collect, moving to BANK_NOTE_BATCH");
+            return;
+        }
+
+        talkToDukeForTalisman();
+    }
+
+    private void talkToDukeForTalisman() {
+        if (System.currentTimeMillis() - this.lastDukeDialogueEnd < 4000L
+                && !Rs2Dialogue.isInDialogue()) {
+            Global.sleepUntil(() -> Rs2Inventory.hasItem(AIR_TALISMAN_ID), 3000);
+            return;
+        }
+        Rs2NpcModel duke = Microbot.getRs2NpcCache().query().withId(DUKE_NPC_ID).nearest(10);
+        if (duke == null) {
+            log.warn("[SS] FARM_TALISMANS: Duke not found");
+            Global.sleep(300, 500);
+            return;
+        }
+        int before = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+        if (!duke.click("Talk-to")) {
+            Global.sleep(300, 500);
+            return;
+        }
+        if (!Global.sleepUntil(Rs2Dialogue::isInDialogue, 6000))
+            return;
+        advanceDukeDialogue();
+        this.lastDukeDialogueEnd = System.currentTimeMillis();
+        Global.sleepUntil(() -> Rs2Inventory.itemQuantity(AIR_TALISMAN_ID) > before, 3500);
+    }
+
+    private void advanceDukeDialogue() {
+        long deadline = System.currentTimeMillis() + DUKE_DIALOGUE_TIMEOUT_MS;
         int guard = 0;
-        long lastProgress = System.currentTimeMillis();
-        while (guard++ < 60 && !Rs2Inventory.hasItem(1438)) {
+        while (guard++ < 60 && System.currentTimeMillis() < deadline) {
             if (!Rs2Dialogue.isInDialogue())
-                if (!Global.sleepUntil(Rs2Dialogue::isInDialogue, 900))
-                    break;
+                break;
             if (Rs2Dialogue.hasSelectAnOption()) {
-                if (!Rs2Dialogue.clickOption("rune") && !Rs2Dialogue.getDialogueOptions().isEmpty())
+                if (!Rs2Dialogue.clickOption("rune") && !Rs2Dialogue.clickOption("talisman")
+                        && !Rs2Dialogue.getDialogueOptions().isEmpty())
                     Rs2Dialogue.keyPressForDialogueOption(1);
             } else if (Rs2Dialogue.hasContinue()) {
                 Rs2Dialogue.clickContinue();
+            } else {
+                break;
             }
             Global.sleep(700, 1000);
-            if (System.currentTimeMillis() - lastProgress > 30000L)
-                break;
         }
-        this.lastDukeDialogueEnd = System.currentTimeMillis();
-        Global.sleepUntil(() -> Rs2Inventory.hasItem(1438), 3500);
+    }
+
+    private void dropTalismans() {
+        Rs2Walker.walkTo(DROP_TILE);
+        Global.sleepUntil(() -> DROP_TILE.distanceTo(Rs2Player.getWorldLocation()) <= 1, 3000);
+        int dropped = 0;
+        int guard = 0;
+        while (guard++ < 40 && Rs2Inventory.hasItem(AIR_TALISMAN_ID)) {
+            int before = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+            if (!Rs2Inventory.drop(AIR_TALISMAN_ID))
+                break;
+            if (!Global.sleepUntil(() -> Rs2Inventory.itemQuantity(AIR_TALISMAN_ID) < before, 2000))
+                break;
+            int after = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+            dropped += before - after;
+            this.dropsSinceLastRefresh += before - after;
+        }
+        this.groundDropCount = groundTalismanQuantity();
+        if (dropped > 0) {
+            log.info("[SS] FARM_TALISMANS: dropped {} talisman(s), ground={} dropsSinceRefresh={}",
+                    dropped, this.groundDropCount, this.dropsSinceLastRefresh);
+        }
     }
 
     private void pickupAllDropped(boolean keepInInventory) {
-        if (this.groundDropCount <= 0) {
+        int onGround = groundTalismanQuantity();
+        if (onGround <= 0) {
+            this.groundDropCount = 0;
             this.pickupRetryCount = 0;
+            this.dropsSinceLastRefresh = 0;
+            this.lastGroundRefreshAt = 0L;
             return;
         }
-        int expected = this.groundDropCount;
-        log.info("[SS] Picking up {} dropped talisman(s), keep={}", expected, keepInInventory);
+        log.info("[SS] Collecting {} ground talisman(s), keep={}", onGround, keepInInventory);
         Rs2Walker.walkTo(STAND_TILE);
-        Global.sleepUntil(() -> STAND_TILE.equals(Rs2Player.getWorldLocation()), 3000);
+        Global.sleepUntil(() -> STAND_TILE.distanceTo(Rs2Player.getWorldLocation()) <= 1, 3000);
+
         int picked = 0;
         int misses = 0;
         int guard = 0;
-        int maxAttempts = expected + 5;
-        while (picked < expected && guard++ < maxAttempts && misses < PICKUP_MAX_MISSES_PER_PASS) {
-            if (Rs2Inventory.isFull()) {
-                log.warn("[SS] Inventory full during pickup, {} still on ground", expected - picked);
-                break;
-            }
-            int before = Rs2Inventory.count(1438);
+        while (guard++ < onGround + PICKUP_MAX_MISSES_PER_PASS
+                && misses < PICKUP_MAX_MISSES_PER_PASS
+                && !Rs2Inventory.isFull()) {
             Rs2TileItemModel talisman = Microbot.getRs2TileItemCache().query()
-                    .withName("Air talisman")
-                    .nearest(5);
-            boolean interacted = talisman != null && talisman.click("Take");
-            if (!interacted) {
+                    .withId(AIR_TALISMAN_ID)
+                    .within(DROP_TILE, GROUND_PICKUP_RADIUS)
+                    .nearest(GROUND_PICKUP_RADIUS);
+            if (talisman == null) {
                 misses++;
-                log.warn("[SS] No ground talisman found to loot (expected {} more, miss {}/{}), retrying", expected - picked, misses, PICKUP_MAX_MISSES_PER_PASS);
+                log.warn("[SS] No ground talisman found to loot (miss {}/{}), retrying",
+                        misses, PICKUP_MAX_MISSES_PER_PASS);
                 Global.sleep(300, 500);
                 continue;
             }
-            boolean gotOne = Global.sleepUntil(() -> (Rs2Inventory.count(1438) > before), 2000);
-            if (gotOne) {
-                picked++;
-                misses = 0;
+            int before = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+            int groundBefore = groundTalismanQuantity();
+            if (!talisman.click("Take")) {
+                misses++;
+                log.warn("[SS] Could not dispatch Take on ground talisman (miss {}/{}), retrying",
+                        misses, PICKUP_MAX_MISSES_PER_PASS);
+                Global.sleep(300, 500);
                 continue;
             }
-            misses++;
-            log.warn("[SS] Loot interaction fired but inventory count didn't increase (miss {}/{}), retrying", misses, PICKUP_MAX_MISSES_PER_PASS);
-            Global.sleep(300, 500);
+            boolean gotSome = Global.sleepUntil(
+                    () -> Rs2Inventory.itemQuantity(AIR_TALISMAN_ID) > before, 2000);
+            if (gotSome) {
+                int delta = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID) - before;
+                picked += delta;
+                misses = 0;
+                Global.sleepUntil(() -> groundTalismanQuantity() <= groundBefore - delta, 1500);
+            } else {
+                misses++;
+                log.warn("[SS] Take fired but inventory count did not increase (miss {}/{}), retrying",
+                        misses, PICKUP_MAX_MISSES_PER_PASS);
+                Global.sleep(300, 500);
+            }
         }
-        this.groundDropCount -= picked;
+        this.groundDropCount = groundTalismanQuantity();
         this.dropsSinceLastRefresh = 0;
         if (picked > 0) {
             this.pickupRetryCount = 0;
-        } else if (this.groundDropCount > 0) {
+        } else {
             this.pickupRetryCount++;
-            log.warn("[SS] Pickup pass made no progress ({}/{} failed passes) - {} talisman(s) still marked on ground",
+            log.warn("[SS] Pickup pass made no progress ({}/{} failed passes) - {} talisman(s) still on ground",
                     this.pickupRetryCount, PICKUP_MAX_FAILED_PASSES, this.groundDropCount);
             if (this.pickupRetryCount >= PICKUP_MAX_FAILED_PASSES) {
-                log.warn("[SS] Giving up on {} phantom ground talisman(s) after {} failed pickup passes - resuming Duke farming",
+                log.warn("[SS] Giving up on {} ground talisman(s) after {} failed pickup passes - resuming Duke farming",
                         this.groundDropCount, this.pickupRetryCount);
                 this.groundDropCount = 0;
                 this.dropsSinceLastRefresh = 0;
                 this.pickupRetryCount = 0;
             }
         }
-        log.info("[SS] Pickup pass: picked={} remainingOnGround={} inv={}", picked, this.groundDropCount, Rs2Inventory.count(1438));
-        if (!keepInInventory && picked > 0) {
-            Rs2Walker.walkTo(DROP_TILE);
-            Global.sleepUntil(() -> DROP_TILE.equals(Rs2Player.getWorldLocation()), 3000);
-            int redropped = 0;
-            while (redropped < picked && Rs2Inventory.hasItem(1438)) {
-                int before = Rs2Inventory.count(1438);
-                Rs2Inventory.drop(1438);
-                boolean dropped = Global.sleepUntil(() -> (Rs2Inventory.count(1438) < before), 2000);
-                if (!dropped)
-                    break;
-                redropped++;
-            }
-            this.groundDropCount += redropped;
-            log.info("[SS] Refresh redrop: redropped={} groundDropCount={}", redropped, this.groundDropCount);
+        log.info("[SS] Pickup pass: picked={} remainingOnGround={} inv={}", picked,
+                this.groundDropCount, Rs2Inventory.itemQuantity(AIR_TALISMAN_ID));
+
+        if (!keepInInventory) {
+            this.lastGroundRefreshAt = System.currentTimeMillis();
+            redropTalismans();
         }
+    }
+
+    private void redropTalismans() {
+        if (!Rs2Inventory.hasItem(AIR_TALISMAN_ID))
+            return;
+        Rs2Walker.walkTo(DROP_TILE);
+        Global.sleepUntil(() -> DROP_TILE.distanceTo(Rs2Player.getWorldLocation()) <= 1, 3000);
+        int redropped = 0;
+        int guard = 0;
+        while (guard++ < 40 && Rs2Inventory.hasItem(AIR_TALISMAN_ID)) {
+            int before = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+            if (!Rs2Inventory.drop(AIR_TALISMAN_ID))
+                break;
+            if (!Global.sleepUntil(() -> Rs2Inventory.itemQuantity(AIR_TALISMAN_ID) < before, 2000))
+                break;
+            redropped += before - Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+        }
+        this.groundDropCount = groundTalismanQuantity();
+        log.info("[SS] Refresh redrop: redropped={} ground={}", redropped, this.groundDropCount);
     }
 
     private boolean depositAllKeepingTalismans() {
@@ -1623,6 +1718,7 @@ public class SelfSufficientStartup {
             this.groundDropCount = 0;
             this.dropsSinceLastRefresh = 0;
             this.pickupRetryCount = 0;
+            this.lastGroundRefreshAt = 0L;
             this.phase = Phase.GO_TO_DUKE;
             if (!this.farm) {
                 log.info("[SS] BANK_NOTE_BATCH: not enough talisman value yet ({} < {}), farming more", value, required);
@@ -2109,6 +2205,7 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
+        this.lastGroundRefreshAt = 0L;
         this.clanWarsTeleportTries = 0;
         this.lobbyWalkTries = 0;
         resetMarketState();
@@ -2148,6 +2245,7 @@ public class SelfSufficientStartup {
         this.groundDropCount = 0;
         this.dropsSinceLastRefresh = 0;
         this.pickupRetryCount = 0;
+        this.lastGroundRefreshAt = 0L;
         resetMarketState();
         this.phase = Phase.GO_TO_DUKE;
         log.info("[SS] Endgame farm cycle restarted - moving to GO_TO_DUKE");
