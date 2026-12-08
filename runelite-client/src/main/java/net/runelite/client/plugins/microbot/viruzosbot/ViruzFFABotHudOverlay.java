@@ -51,12 +51,12 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 	private static final int BULLIED_ROWS = 3;
 	private static final long SESSION_CAP_MS = 5L * 60L * 60L * 1000L;
 
-	private static final int SIMPLE_WIDTH = 220;
-	private static final int SIMPLE_HEIGHT = 78;
-	private static final int SIMPLE_PAD = 8;
+	private static final int SIMPLE_WIDTH = 320;
+	private static final int SIMPLE_HEIGHT = 170;
+	private static final int SIMPLE_PAD = 10;
 	private static final int SIMPLE_CONTENT = SIMPLE_WIDTH - SIMPLE_PAD * 2;
-	private static final int SIMPLE_LINE = 14;
-	private static final Color SIMPLE_BG = new Color(0, 0, 0, 165);
+	private static final int SIMPLE_LINE = 16;
+	private static final Color SIMPLE_TINT = new Color(0, 0, 0, 160);
 
 	private final ViruzFFABotScript script;
 	private final ViruzFFABotConfig config;
@@ -111,23 +111,23 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		return bg;
 	}
 
-	private BufferedImage cover(BufferedImage src)
+	private BufferedImage cover(BufferedImage src, int width, int height)
 	{
-		if (bgScaled != null && bgW == ViruzFFABotHudOverlay.PANEL_WIDTH && bgH == ViruzFFABotHudOverlay.PANEL_HEIGHT)
+		if (bgScaled != null && bgW == width && bgH == height)
 		{
 			return bgScaled;
 		}
-		double sc = Math.max((double) ViruzFFABotHudOverlay.PANEL_WIDTH / (double) src.getWidth(), (double) ViruzFFABotHudOverlay.PANEL_HEIGHT / (double) src.getHeight());
+		double sc = Math.max((double) width / (double) src.getWidth(), (double) height / (double) src.getHeight());
 		int sw = (int) Math.ceil(src.getWidth() * sc);
 		int sh = (int) Math.ceil(src.getHeight() * sc);
-		BufferedImage out = new BufferedImage(ViruzFFABotHudOverlay.PANEL_WIDTH, ViruzFFABotHudOverlay.PANEL_HEIGHT, BufferedImage.TYPE_INT_ARGB);
+		BufferedImage out = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = out.createGraphics();
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-		g.drawImage(src, (ViruzFFABotHudOverlay.PANEL_WIDTH - sw) / 2, (ViruzFFABotHudOverlay.PANEL_HEIGHT - sh) / 2, sw, sh, null);
+		g.drawImage(src, (width - sw) / 2, (height - sh) / 2, sw, sh, null);
 		g.dispose();
 		bgScaled = out;
-		bgW = ViruzFFABotHudOverlay.PANEL_WIDTH;
-		bgH = ViruzFFABotHudOverlay.PANEL_HEIGHT;
+		bgW = width;
+		bgH = height;
 		return out;
 	}
 
@@ -162,62 +162,87 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 	{
 		final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
 		final Font baseFont = g.getFont();
-		final Font titleFont = baseFont.deriveFont(Font.BOLD, 12f);
-		final Font bodyFont = baseFont.deriveFont(Font.PLAIN, 10.5f);
+		final Font titleFont = baseFont.deriveFont(Font.BOLD, 14f);
+		final Font labelFont = baseFont.deriveFont(Font.BOLD, 10f);
+		final Font bodyFont = baseFont.deriveFont(Font.PLAIN, 11.5f);
 
 		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-		g.setColor(SIMPLE_BG);
-		g.fillRect(0, 0, SIMPLE_WIDTH, SIMPLE_HEIGHT);
-		g.setColor(ACCENT);
-		g.drawRect(0, 0, SIMPLE_WIDTH - 1, SIMPLE_HEIGHT - 1);
+		drawSimpleBackground(g);
 
 		final String status = script.status != null ? script.status : "";
 		final Color statusColor = statusColor(status);
 
+		int y = SIMPLE_PAD;
+
 		g.setFont(titleFont);
 		FontMetrics titleFm = g.getFontMetrics();
-		int y = SIMPLE_PAD + titleFm.getAscent();
 		g.setColor(ACCENT);
-		g.drawString("BluePhatsBot", SIMPLE_PAD, y);
+		g.drawString("BluePhatsBot", SIMPLE_PAD, y + titleFm.getAscent());
+
+		g.setFont(labelFont);
+		FontMetrics labelFm = g.getFontMetrics();
+		String headerStatus = statusBadge(statusColor);
+		g.setColor(statusColor);
+		g.drawString(headerStatus, SIMPLE_WIDTH - SIMPLE_PAD - labelFm.stringWidth(headerStatus),
+				y + titleFm.getAscent());
+
+		y += 20;
 
 		g.setFont(bodyFont);
 		FontMetrics bodyFm = g.getFontMetrics();
-		String headerRight = truncate(bodyFm, status.isEmpty() ? "Ready" : status,
-				SIMPLE_CONTENT - titleFm.stringWidth("BluePhatsBot") - 14);
-		g.setColor(statusColor);
-		g.drawString(headerRight, SIMPLE_WIDTH - SIMPLE_PAD - bodyFm.stringWidth(headerRight), y);
-
-		y += SIMPLE_LINE;
 		String location = config != null && config.location() != null
 				? config.location().getDisplayName()
-				: "No location";
+				: "No location selected";
 		String runtime = "Runtime " + (script.playerStats != null ? script.playerStats.getRuntimeString() : "0:00:00");
 		g.setColor(TEXT_DIM);
-		g.drawString(truncate(bodyFm, location, SIMPLE_CONTENT - bodyFm.stringWidth(runtime) - 10), SIMPLE_PAD, y);
+		g.drawString(truncate(bodyFm, location, SIMPLE_CONTENT - bodyFm.stringWidth(runtime) - 10),
+				SIMPLE_PAD, y + bodyFm.getAscent());
 		g.setColor(TEXT);
-		g.drawString(runtime, SIMPLE_WIDTH - SIMPLE_PAD - bodyFm.stringWidth(runtime), y);
+		g.drawString(runtime, SIMPLE_WIDTH - SIMPLE_PAD - bodyFm.stringWidth(runtime),
+				y + bodyFm.getAscent());
 
 		y += SIMPLE_LINE;
+
+		g.setFont(labelFont);
+		g.setColor(TEXT_DIM);
+		g.drawString("STATUS", SIMPLE_PAD, y + labelFm.getAscent());
+		g.setFont(bodyFont);
+		drawWrapped(g, status.isEmpty() ? "Ready" : status,
+				y, statusColor);
+		y += SIMPLE_LINE * 2;
+
 		long xpEarned = script.playerStats != null ? script.playerStats.getXpEarned() : 0L;
 		int attacks = script.sessionTracker != null ? script.sessionTracker.getTotalAttacks() : 0;
 		double apm = script.sessionTracker != null ? script.sessionTracker.getAttacksPerMinute() : 0.0;
 		int reports = script.sessionTracker != null ? script.sessionTracker.getReportsFiled() : 0;
-		String stats = "XP " + formatNumber(xpEarned)
-				+ "   ATK " + formatNumber(attacks)
-				+ "   APM " + formatDecimal(apm)
-				+ "   RPT " + formatNumber(reports);
-		g.setColor(TEXT);
-		g.drawString(truncate(bodyFm, stats, SIMPLE_CONTENT), SIMPLE_PAD, y);
-
+		drawSimpleStat(g, SIMPLE_PAD, y, "XP EARNED", formatNumber(xpEarned), ACCENT, labelFont, bodyFont);
+		drawSimpleStat(g, SIMPLE_PAD + 155, y, "ATTACKS", formatNumber(attacks), TEXT, labelFont, bodyFont);
 		y += SIMPLE_LINE;
+		drawSimpleStat(g, SIMPLE_PAD, y, "ATTACKS / MIN", formatDecimal(apm), TEXT, labelFont, bodyFont);
+		drawSimpleStat(g, SIMPLE_PAD + 155, y, "REPORTS", formatNumber(reports), TEXT, labelFont, bodyFont);
+		y += SIMPLE_LINE;
+
 		long elapsed = script.sessionTracker != null ? script.sessionTracker.getSessionElapsedMs() : 0L;
 		long combat = script.sessionTracker != null ? script.sessionTracker.getCombatTimeMs() : 0L;
 		int combatPercent = elapsed > 0 ? (int) Math.round(Math.min(1.0, combat / (double) elapsed) * 100.0) : 0;
-		String session = "Session " + formatClock(elapsed)
-				+ "   Combat " + combatPercent + "%   " + describeModes();
+
+		g.setFont(labelFont);
 		g.setColor(TEXT_DIM);
-		g.drawString(truncate(bodyFm, session, SIMPLE_CONTENT), SIMPLE_PAD, y);
+		g.drawString("SESSION", SIMPLE_PAD, y + labelFm.getAscent());
+		g.setFont(bodyFont);
+		String session = formatClock(elapsed) + " / " + formatClock(SESSION_CAP_MS)
+				+ "    Combat " + combatPercent + "%";
+		g.setColor(TEXT);
+		g.drawString(truncate(bodyFm, session, SIMPLE_CONTENT - 70),
+				SIMPLE_PAD + 70, y + bodyFm.getAscent());
+		y += SIMPLE_LINE;
+
+		g.setFont(labelFont);
+		g.setColor(TEXT_DIM);
+		g.drawString("MODE", SIMPLE_PAD, y + labelFm.getAscent());
+		g.setFont(bodyFont);
+		drawWrapped(g, describeModes(), y, TEXT);
 
 		if (oldAntialias != null)
 		{
@@ -225,6 +250,68 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		}
 
 		return new Dimension(SIMPLE_WIDTH, SIMPLE_HEIGHT);
+	}
+
+	private void drawSimpleBackground(Graphics2D g)
+	{
+		BufferedImage img = background();
+		if (img != null)
+		{
+			g.drawImage(cover(img, SIMPLE_WIDTH, SIMPLE_HEIGHT), 0, 0, null);
+		}
+		g.setColor(SIMPLE_TINT);
+		g.fillRect(0, 0, SIMPLE_WIDTH, SIMPLE_HEIGHT);
+		g.setColor(ACCENT);
+		g.drawRect(0, 0, SIMPLE_WIDTH - 1, SIMPLE_HEIGHT - 1);
+	}
+
+	private void drawSimpleStat(Graphics2D g, int x, int y, String label, String value,
+								Color valueColor, Font labelFont, Font bodyFont)
+	{
+		g.setFont(labelFont);
+		g.setColor(TEXT_DIM);
+		g.drawString(label, x, y + g.getFontMetrics().getAscent());
+		g.setFont(bodyFont);
+		g.setColor(valueColor);
+		g.drawString(value, x + 95, y + g.getFontMetrics().getAscent());
+	}
+
+	private void drawWrapped(Graphics2D g, String text, int topY,
+							 Color color)
+	{
+		final FontMetrics fm = g.getFontMetrics();
+		g.setColor(color);
+
+		String remaining = text != null ? text.trim() : "";
+		for (int line = 0; line < 2 && !remaining.isEmpty(); line++)
+		{
+			final int baseline = topY + line * ViruzFFABotHudOverlay.SIMPLE_LINE + fm.getAscent();
+
+			if (line == 2 - 1 || fm.stringWidth(remaining) <= 246)
+			{
+				g.drawString(truncate(fm, remaining, 246), 64, baseline);
+				return;
+			}
+
+			int breakAt = remaining.length();
+			int lastSpace = -1;
+			for (int i = 0; i < remaining.length(); i++)
+			{
+				if (remaining.charAt(i) == ' ')
+				{
+					lastSpace = i;
+				}
+				if (fm.stringWidth(remaining.substring(0, i + 1)) > 246)
+				{
+					breakAt = i;
+					break;
+				}
+			}
+
+			int cut = lastSpace > 0 && lastSpace < breakAt ? lastSpace : Math.max(1, breakAt);
+			g.drawString(remaining.substring(0, cut).trim(), 64, baseline);
+			remaining = remaining.substring(cut).trim();
+		}
 	}
 
 	private Dimension renderFancy(Graphics2D g)
@@ -297,7 +384,7 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		BufferedImage img = background();
 		if (img != null)
 		{
-			g.drawImage(cover(img), 0, 0, null);
+			g.drawImage(cover(img, ViruzFFABotHudOverlay.PANEL_WIDTH, ViruzFFABotHudOverlay.PANEL_HEIGHT), 0, 0, null);
 		}
 		g.setColor(OVERLAY_TINT);
 		g.fillRect(0, 0, ViruzFFABotHudOverlay.PANEL_WIDTH, ViruzFFABotHudOverlay.PANEL_HEIGHT);
