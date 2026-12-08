@@ -155,7 +155,7 @@ public class ViruzFFABotScript extends Script
 	private static final String RUNE_ARROW = "Rune arrow";
 	private static final String ADAMANT_ARROW = "Adamant arrow";
 	private static final String MITHRIL_ARROW = "Mithril arrow";
-	private final WorldArea AT_LOBBY = new WorldArea(3128, 3625, 11, 11, 0);
+	private final WorldArea AT_LOBBY = new WorldArea(3128, 3625, 7, 7, 0);
 	private final WorldArea SAFE_ZONE = new WorldArea(3318, 4748, 21, 12, 0);
 	private final WorldArea IN_FFA = new WorldArea(3274, 4760, 106, 94, 0);
 	private final WorldArea STUCK = new WorldArea(3126, 3618, 18, 9, 1);
@@ -167,7 +167,7 @@ public class ViruzFFABotScript extends Script
 	private final WorldArea SECOND_TOWER1 = new WorldArea(3364, 4812, 3, 6, 0);
 	private final WorldArea SECOND_TOWER2 = new WorldArea(3366, 4812, 4, 3, 0);
 	private final WorldArea SECOND_TOWER3 = new WorldArea(3369, 4806, 5, 9, 0);
-	private static final WorldArea DRAG_HOME = new WorldArea(3318, 4760, 14, 6, 0);
+	private static final WorldArea DRAG_HOME = new WorldArea(3318, 4761, 14, 6, 0);
 	private static final WorldPoint DRAG_EAST_PRE = new WorldPoint(3337, 4761, 0);
 	private static final WorldPoint DRAG_WEST_PRE = new WorldPoint(3317, 4761, 0);
 	private static final WorldPoint DRAG_EAST = new WorldPoint(3376, 4762, 0);
@@ -2190,8 +2190,6 @@ public class ViruzFFABotScript extends Script
 		if (!playerExists(p)) return false;
 		String attackerName = normalizeActorName(p.getName());
 		if (attackerName.isEmpty()) return false;
-		// Protect BluePhats is enabled here, so never attack another listed BluePhat -
-		// even when they are fighting one of the players we protect.
 		if (this.protectBluePhatsEnabled && this.bluePhatNames.contains(attackerName)) {
 			return false;
 		}
@@ -2834,12 +2832,6 @@ public class ViruzFFABotScript extends Script
 				&& this.isTargetAttackableNow(player, localName, localInSafeZone);
 	}
 
-	/**
-	 * Re-checks the state that can change between target selection and the attack click.
-	 * A target inside the safe zone is never attackable. A target already fighting someone
-	 * else is only attackable in the multi-combat zone; in single combat we let the caller
-	 * rescan for a different target instead of retrying an unsafe attack.
-	 */
 	private boolean isTargetAttackableNow(Rs2PlayerModel target, String localName, boolean localInSafeZone) {
 		if (!playerExists(target)) {
 			return false;
