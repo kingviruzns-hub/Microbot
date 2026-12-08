@@ -945,8 +945,6 @@ public class SelfSufficientStartup {
             return true;
         if (id > 0 && (Rs2Inventory.hasItem(id) || Rs2Equipment.isWearing(id)))
             return true;
-        // Bank cache stays available after the bank closes, so banked gear still counts as owned
-        // when the startup requirement is recalculated on the way to the GE.
         return Rs2Bank.hasItem(name) || (id > 0 && Rs2Bank.hasItem(id));
     }
 
@@ -1216,7 +1214,6 @@ public class SelfSufficientStartup {
                 this.trainingStyle, totalCoinPurse(), totalTalismanGpValue(), estimatedRequiredStartupCoins());
         detectAndSetPhase();
         if (this.phase == Phase.GO_TO_DUKE && Rs2Bank.isOpen()) {
-            // About to leave the bank to farm talismans - carry any already-banked talismans with us as noted.
             withdrawBankedTalismansAsNoted();
         }
         if (Rs2Bank.isOpen() && this.phase != Phase.BANK_ITEMS && this.phase != Phase.BANK_NOTE_BATCH

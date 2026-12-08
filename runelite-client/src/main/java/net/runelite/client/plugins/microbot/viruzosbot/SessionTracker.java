@@ -8,12 +8,14 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import lombok.Getter;
 
 public class SessionTracker {
     public SessionTracker() {
         load();
     }
     private long sessionStartMs = System.currentTimeMillis();
+    @Getter
     private int totalAttacks = 0;
     private int successfulHits = 0;
     private int prayerSwitches = 0;
@@ -21,6 +23,7 @@ public class SessionTracker {
     private int missedPrayers = 0;
     private int timesTargetFoughtBack = 0;
     private int timesTargetRan = 0;
+    @Getter
     private int reportsFiled = 0;
     private int deaths = 0;
     private int playersScanned = 0;
@@ -177,6 +180,18 @@ public class SessionTracker {
         long elapsed = System.currentTimeMillis() - sessionStartMs;
         double minutes = elapsed / 60000.0;
         return minutes > 0 ? totalAttacks / minutes : 0;
+    }
+
+    public long getSessionElapsedMs() {
+        return Math.max(0L, System.currentTimeMillis() - sessionStartMs);
+    }
+
+    public long getCombatTimeMs() {
+        long total = totalCombatTimeMs;
+        if (inCombat) {
+            total += Math.max(0L, System.currentTimeMillis() - combatSessionStartMs);
+        }
+        return total;
     }
 
     public int getRecommendedScanInterval(double fatigueFactor) {
