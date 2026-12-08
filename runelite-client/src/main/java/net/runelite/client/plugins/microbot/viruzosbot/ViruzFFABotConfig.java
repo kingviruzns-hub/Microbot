@@ -33,6 +33,19 @@ public interface ViruzFFABotConfig extends Config {
         public String toString() { return displayName; }
     }
 
+    enum HudStyle {
+        SIMPLE("Simple"),
+        FANCY("Fancy");
+
+        @lombok.Getter
+        private final String displayName;
+
+        HudStyle(String displayName) { this.displayName = displayName; }
+
+        @Override
+        public String toString() { return displayName; }
+    }
+
     @ConfigItem(keyName = "attack", name = "Attack", description = "Attack targets", position = 0, section = toggles)
     default boolean attack() { return true; }
 
@@ -71,6 +84,9 @@ public interface ViruzFFABotConfig extends Config {
 
     @ConfigItem(keyName = "hideHud", name = "Toggle HUD", description = "Hide/unhide the Viruz FFA Bot HUD overlay", position = 12, section = toggles)
     default boolean hideHud() { return false; }
+
+    @ConfigItem(keyName = "hudStyle", name = "HUD Style", description = "Simple draws a lightweight HUD with minimal rendering; Fancy draws the full styled HUD (higher CPU/RAM)", position = 13, section = toggles)
+    default HudStyle hudStyle() { return HudStyle.SIMPLE; }
 
     @ConfigSection(name = "Location", description = "Combat area selection", position = 1)
     String locationSection = "locationSection";

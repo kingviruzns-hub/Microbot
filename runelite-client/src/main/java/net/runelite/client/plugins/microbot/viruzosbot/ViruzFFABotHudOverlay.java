@@ -51,6 +51,13 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 	private static final int BULLIED_ROWS = 3;
 	private static final long SESSION_CAP_MS = 5L * 60L * 60L * 1000L;
 
+	private static final int SIMPLE_WIDTH = 220;
+	private static final int SIMPLE_HEIGHT = 78;
+	private static final int SIMPLE_PAD = 8;
+	private static final int SIMPLE_CONTENT = SIMPLE_WIDTH - SIMPLE_PAD * 2;
+	private static final int SIMPLE_LINE = 14;
+	private static final Color SIMPLE_BG = new Color(0, 0, 0, 165);
+
 	private final ViruzFFABotScript script;
 	private final ViruzFFABotConfig config;
 
@@ -136,6 +143,92 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 			return null;
 		}
 
+		if (config != null && config.hudStyle() == ViruzFFABotConfig.HudStyle.SIMPLE)
+		{
+			try
+			{
+				return renderSimple(g);
+			}
+			catch (Exception e)
+			{
+				return null;
+			}
+		}
+
+		return renderFancy(g);
+	}
+
+	private Dimension renderSimple(Graphics2D g)
+	{
+		final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
+		final Font baseFont = g.getFont();
+		final Font titleFont = baseFont.deriveFont(Font.BOLD, 12f);
+		final Font bodyFont = baseFont.deriveFont(Font.PLAIN, 10.5f);
+
+		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+		g.setColor(SIMPLE_BG);
+		g.fillRect(0, 0, SIMPLE_WIDTH, SIMPLE_HEIGHT);
+		g.setColor(ACCENT);
+		g.drawRect(0, 0, SIMPLE_WIDTH - 1, SIMPLE_HEIGHT - 1);
+
+		final String status = script.status != null ? script.status : "";
+		final Color statusColor = statusColor(status);
+
+		g.setFont(titleFont);
+		FontMetrics titleFm = g.getFontMetrics();
+		int y = SIMPLE_PAD + titleFm.getAscent();
+		g.setColor(ACCENT);
+		g.drawString("BluePhatsBot", SIMPLE_PAD, y);
+
+		g.setFont(bodyFont);
+		FontMetrics bodyFm = g.getFontMetrics();
+		String headerRight = truncate(bodyFm, status.isEmpty() ? "Ready" : status,
+				SIMPLE_CONTENT - titleFm.stringWidth("BluePhatsBot") - 14);
+		g.setColor(statusColor);
+		g.drawString(headerRight, SIMPLE_WIDTH - SIMPLE_PAD - bodyFm.stringWidth(headerRight), y);
+
+		y += SIMPLE_LINE;
+		String location = config != null && config.location() != null
+				? config.location().getDisplayName()
+				: "No location";
+		String runtime = "Runtime " + (script.playerStats != null ? script.playerStats.getRuntimeString() : "0:00:00");
+		g.setColor(TEXT_DIM);
+		g.drawString(truncate(bodyFm, location, SIMPLE_CONTENT - bodyFm.stringWidth(runtime) - 10), SIMPLE_PAD, y);
+		g.setColor(TEXT);
+		g.drawString(runtime, SIMPLE_WIDTH - SIMPLE_PAD - bodyFm.stringWidth(runtime), y);
+
+		y += SIMPLE_LINE;
+		long xpEarned = script.playerStats != null ? script.playerStats.getXpEarned() : 0L;
+		int attacks = script.sessionTracker != null ? script.sessionTracker.getTotalAttacks() : 0;
+		double apm = script.sessionTracker != null ? script.sessionTracker.getAttacksPerMinute() : 0.0;
+		int reports = script.sessionTracker != null ? script.sessionTracker.getReportsFiled() : 0;
+		String stats = "XP " + formatNumber(xpEarned)
+				+ "   ATK " + formatNumber(attacks)
+				+ "   APM " + formatDecimal(apm)
+				+ "   RPT " + formatNumber(reports);
+		g.setColor(TEXT);
+		g.drawString(truncate(bodyFm, stats, SIMPLE_CONTENT), SIMPLE_PAD, y);
+
+		y += SIMPLE_LINE;
+		long elapsed = script.sessionTracker != null ? script.sessionTracker.getSessionElapsedMs() : 0L;
+		long combat = script.sessionTracker != null ? script.sessionTracker.getCombatTimeMs() : 0L;
+		int combatPercent = elapsed > 0 ? (int) Math.round(Math.min(1.0, combat / (double) elapsed) * 100.0) : 0;
+		String session = "Session " + formatClock(elapsed)
+				+ "   Combat " + combatPercent + "%   " + describeModes();
+		g.setColor(TEXT_DIM);
+		g.drawString(truncate(bodyFm, session, SIMPLE_CONTENT), SIMPLE_PAD, y);
+
+		if (oldAntialias != null)
+		{
+			g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, oldAntialias);
+		}
+
+		return new Dimension(SIMPLE_WIDTH, SIMPLE_HEIGHT);
+	}
+
+	private Dimension renderFancy(Graphics2D g)
+	{
 		try
 		{
 			final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
@@ -437,19 +530,19 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		List<String> modes = new ArrayList<>();
 		if (script.isDragModeEnabled())
 		{
-			modes.add("Drag");
+			modes.add("Drag Mode");
 		}
 		if (script.isFreeRoamEnabled())
 		{
-			modes.add("Free roam");
+			modes.add("Persist Mode");
 		}
 		if (script.isProtectBluePhatsEnabled())
 		{
-			modes.add("Blue phat");
+			modes.add("Protect BluePhats");
 		}
 		if (script.isReportEnabled())
 		{
-			modes.add("Report");
+			modes.add("Report Mode");
 		}
 		return modes.isEmpty() ? "Standard" : String.join(" · ", modes);
 	}
