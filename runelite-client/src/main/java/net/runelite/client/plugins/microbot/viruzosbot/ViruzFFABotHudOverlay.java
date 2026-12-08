@@ -220,7 +220,7 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 	{
 		g.setFont(titleFont);
 		g.setColor(ACCENT);
-		g.drawString("VIRUZ FFA", PAD, y + g.getFontMetrics().getAscent());
+		g.drawString("BluePhatsBot", PAD, y + g.getFontMetrics().getAscent());
 		drawBadge(g, y + 1, statusBadge(statusColor), statusColor, labelFont);
 	}
 
