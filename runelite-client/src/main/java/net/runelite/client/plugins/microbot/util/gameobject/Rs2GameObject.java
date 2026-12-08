@@ -1822,6 +1822,12 @@ public class Rs2GameObject {
         }
         if (tooFar) {
             Microbot.log("Object with id " + object.getId() + " is not close enough to interact with. Walking to the object....");
+            // Walking is client-thread-illegal; never attempt it from inside a client-thread hop
+            // (e.g. ClientThread.invoke(() -> ...interact(...))) - the walker would reject it.
+            if (Microbot.getClientThread().isClientThread())
+            {
+                return false;
+            }
             Rs2Walker.walkTo(object.getWorldLocation());
             return false;
         }

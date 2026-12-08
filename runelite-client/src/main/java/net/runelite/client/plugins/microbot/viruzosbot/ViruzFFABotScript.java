@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.49";
+	static final String VERSION = "1.0.50";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -1709,7 +1709,12 @@ public class ViruzFFABotScript extends Script
 	private boolean playerExists(Actor actor) {
 		if (actor == null) return false;
 		if (actor instanceof Rs2PlayerModel) {
-			return actor.getWorldLocation() != null;
+			// Cached player snapshots (built from Microbot.getRs2PlayerCache()) already carry resolved
+			// player references, so existence is checked without a client-thread round trip. Routing
+			// through Actor#getWorldLocation here meant every target-validation tick hopped via
+			// ClientThread.invoke and could blow the 10s client-thread task timeout while the attack
+			// loop was trying to run.
+			return ((Rs2PlayerModel) actor).getPlayer() != null;
 		}
 		return Microbot.getClientThread().runOnClientThreadOptional(() -> actor.getWorldLocation() != null).orElse(false);
 	}

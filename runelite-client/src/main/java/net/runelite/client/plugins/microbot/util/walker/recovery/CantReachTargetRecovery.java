@@ -3,6 +3,7 @@ package net.runelite.client.plugins.microbot.util.walker.recovery;
 import java.util.Objects;
 import java.util.function.BiPredicate;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
 /**
@@ -33,6 +34,14 @@ public final class CantReachTargetRecovery
 
 	public static boolean walkTo(WorldPoint target, int distance)
 	{
+		// Walking is only ever legal off the client thread. Callers that hop onto the client thread
+		// before interacting (e.g. ClientThread.invoke(() -> ...interact(...))) must not drive the
+		// walker from inside the hop - the walker rejects client-thread walks, which leaves the
+		// script waiting on a walk that can never start. Fail the interaction instead.
+		if (Microbot.getClientThread().isClientThread())
+		{
+			return false;
+		}
 		return walkTo(target, distance, Rs2Walker::walkTo);
 	}
 

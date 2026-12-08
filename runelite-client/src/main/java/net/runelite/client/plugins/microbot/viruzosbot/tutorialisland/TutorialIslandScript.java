@@ -79,6 +79,8 @@ public class TutorialIslandScript extends Script
     // ranged rat to be shot through the fence from outside the pen, not from inside it.
     private static final WorldPoint RANGE_STAND_TILE = new WorldPoint(3105, 9509, 0);
     private static final int RANGE_RAT_REACH = 7;
+    // Melee hits only land within a couple of tiles; the giant rat is fought from inside the pen.
+    private static final int MELEE_RAT_REACH = 3;
     private static final WorldPoint CHICKEN_STAND = new WorldPoint(3140, 3091, 0);
     private static final int CHICKEN_STAND_REACH = 2;
 
@@ -662,17 +664,48 @@ public class TutorialIslandScript extends Script
                 walkAndTalk(npc);
                 return;
             }
-            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
-            Rs2Random.waitEx(600, 100);
-            Rs2Inventory.wield(BRONZE_SWORD);
-            Rs2Random.waitEx(600, 100);
+            equipBronzeSword();
         }
 
-        if (!Rs2Equipment.isWearing("Wooden shield") && Rs2Inventory.hasItem("Wooden shield"))
+        equipWoodenShieldIfNeeded();
+    }
+
+    /**
+     * Makes sure the melee kit (bronze sword + wooden shield) is on the player before attacking.
+     * Safe to call every combat-guide tick: each step no-ops when the piece is already worn.
+     */
+    private void ensureMeleeWeaponsWorn()
+    {
+        if (Rs2Equipment.isWearing(BRONZE_SWORD))
         {
-            Rs2Inventory.wield("Wooden shield");
-            Rs2Random.waitEx(600, 100);
+            equipWoodenShieldIfNeeded();
+            return;
         }
+
+        if (Rs2Inventory.hasItem(BRONZE_SWORD))
+        {
+            equipBronzeSword();
+        }
+
+        equipWoodenShieldIfNeeded();
+    }
+
+    private void equipBronzeSword()
+    {
+        Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+        Rs2Random.waitEx(600, 100);
+        Rs2Inventory.wield(BRONZE_SWORD);
+        Rs2Random.waitEx(600, 100);
+    }
+
+    private void equipWoodenShieldIfNeeded()
+    {
+        if (Rs2Equipment.isWearing("Wooden shield") || !Rs2Inventory.hasItem("Wooden shield"))
+        {
+            return;
+        }
+        Rs2Inventory.wield("Wooden shield");
+        Rs2Random.waitEx(600, 100);
     }
 
     private void meleeRat()
@@ -683,13 +716,39 @@ public class TutorialIslandScript extends Script
             return;
         }
 
+        // The melee giant rat is fought from inside the pen, with the bronze sword drawn.
+        // ensureMeleeWeaponsWorn no-ops when the kit is already equipped, so this is safe to run
+        // every combat-guide tick.
+        ensureMeleeWeaponsWorn();
+
         Actor target = Rs2Player.getInteracting();
         if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
         {
             return;
         }
 
-        attackNpc(pickNpc("Giant rat"), "Attack");
+        Rs2NpcModel targetNpc = pickNpc("Giant rat", MELEE_RAT_REACH);
+        if (targetNpc == null)
+        {
+            return;
+        }
+
+        WorldPoint npcLocation = targetNpc.getWorldLocation();
+        WorldPoint playerLocation = Rs2Player.getWorldLocation();
+        if (npcLocation == null || playerLocation == null)
+        {
+            return;
+        }
+
+        if (playerLocation.distanceTo2D(npcLocation) > MELEE_RAT_REACH)
+        {
+            // Melee needs to be adjacent to the rat; walk to it before swinging.
+            Rs2Walker.walkTo(npcLocation, 1);
+            Rs2Player.waitForWalking();
+            return;
+        }
+
+        attackNpc(targetNpc, "Attack");
     }
 
     private void rangeRat()
