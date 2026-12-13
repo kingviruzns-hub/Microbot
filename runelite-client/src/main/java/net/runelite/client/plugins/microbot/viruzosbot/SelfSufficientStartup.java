@@ -93,11 +93,11 @@ public class SelfSufficientStartup {
 
     private static final int HEAD_GEAR_BUY_PRICE = 1000;
 
-    private static final String[] GEAR_NAMES = new String[]{MAGE_HEAD_NAME, "Staff of air", "Blue wizard robe", "Blue skirt", "Yellow gloves", "Yellow boots", "Team-19 cape", "Wooden shield", "Amulet of power"};
+    private static final String[] GEAR_NAMES = new String[]{MAGE_HEAD_NAME, "Staff of air", "Blue wizard robe", "Blue skirt", "Wooden shield", "Amulet of power"};
 
-    private static final int[] GEAR_IDS = new int[]{MAGE_HEAD_ID, 1381, 577, 1011, 2922, 2914, 4351, 1171, 1731};
+    private static final int[] GEAR_IDS = new int[]{MAGE_HEAD_ID, 1381, 577, 1011, 1171, 1731};
 
-    private static final int[] GEAR_BUY_PRICE = new int[]{HEAD_GEAR_BUY_PRICE, 1500, 1000, 1000, 1000, 2500, 1000, 500, 3000};
+    private static final int[] GEAR_BUY_PRICE = new int[]{HEAD_GEAR_BUY_PRICE, 1500, 1000, 1000, 500, 3000};
 
     private static final String[] RANGED_GEAR_NAMES = new String[]{
             LEATHER_COWL_NAME, "Shortbow", "Oak shortbow", "Willow shortbow", "Maple shortbow", "Maple longbow",
@@ -119,6 +119,9 @@ public class SelfSufficientStartup {
     private static final int IRON_ARROW_TARGET = 1000;
     private static final int MITHRIL_ARROW_BUY_LIMIT = 1500;
     private static final int CLAN_WARS_MITHRIL_ARROW_BUY_LIMIT = 2000;
+
+    // At Clan Wars with this many mithril arrows (worn + carried) startup can be skipped entirely.
+    public static final int CLAN_WARS_FFA_MITHRIL_ARROW_THRESHOLD = 500;
     private static final int IRON_ARROW_BUY_PRICE = 5;
     private static final int MITHRIL_ARROW_BUY_PRICE = 6;
     private static final int AMMO_MAX_BUMP = 2;
@@ -250,6 +253,10 @@ public class SelfSufficientStartup {
 
     private static final int CLAN_WARS_LOADOUT_MAX_TRIES = 40;
 
+    // Each cycle deposits + re-withdraws the whole kit, so a piece that can never be worn
+    // (wrong variant banked, unmet requirement, untradeable override) must not loop forever.
+    private static final int EQUIP_GEAR_MAX_TRIES = 12;
+
     private static final int MINIGAME_LIST = 4980758; // 76.22
 
     private static final int SELECTED_MINIGAME = 4980747; // 76.11
@@ -348,7 +355,7 @@ public class SelfSufficientStartup {
 
     public boolean restock = false;
 
-    public boolean farm = false;
+    public volatile boolean farm = false;
 
     public boolean endgame = false;
 
@@ -376,6 +383,8 @@ public class SelfSufficientStartup {
 
     private boolean equipGearWithdrawn = false;
 
+    private int equipGearTries = 0;
+
     private int clanWarsLoadoutTries = 0;
 
     private int lobbyWalkTries = 0;
@@ -402,7 +411,7 @@ public class SelfSufficientStartup {
 
     private int batchTarget() {
         if (this.restock || this.farm || this.endgame) {
-            int fit = Rs2Inventory.emptySlotCount() + Rs2Inventory.count(1438);
+            int fit = Rs2Inventory.emptySlotCount() + Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
             return Math.max(1, Math.min(28, fit));
         }
         return (this.talismanBatch == 1) ? 28 : 27;
@@ -421,7 +430,7 @@ public class SelfSufficientStartup {
     }
 
     private int totalTalismanCount() {
-        int total = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED) + Rs2Inventory.count(AIR_TALISMAN_ID);
+        int total = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED) + Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
         if (Rs2Bank.isOpen()) {
             total += Rs2Bank.count(AIR_TALISMAN_ID) + Rs2Bank.count(AIR_TALISMAN_NOTED);
         }
@@ -448,7 +457,7 @@ public class SelfSufficientStartup {
             if (!usesMithrilArrowsOnly())
                 required += Math.max(0, IRON_ARROW_TARGET - ironArrows()) * IRON_ARROW_BUY_PRICE;
             int mithrilHeld = mithrilArrows() + (Rs2Bank.isOpen() ? Rs2Bank.count(MITHRIL_ARROW_ID) : 0);
-            required += Math.max(0, MITHRIL_ARROW_BUY_LIMIT - mithrilHeld) * MITHRIL_ARROW_BUY_PRICE;
+            required += Math.max(0, mithrilArrowTarget() - mithrilHeld) * MITHRIL_ARROW_BUY_PRICE;
         } else {
             required += Math.max(0, MIND_RUNE_TARGET - mindRunes()) * MIND_RUNE_BUY_PRICE;
             if (!isMageClanWarsEndgame())
@@ -461,7 +470,48 @@ public class SelfSufficientStartup {
         return totalCoinPurse() + totalTalismanGpValue() >= estimatedRequiredStartupCoins();
     }
 
+    /** HUD helper: true while the endless air-talisman farm is running. */
+    public boolean isFarmingAirTalismans() {
+        return this.farm;
+    }
+
+    /**
+     * HUD helper: snapshot of the air talismans held in the inventory, their gp value, and how
+     * many more are needed before {@link #estimatedRequiredStartupCoins()} is covered.
+     *
+     * <p>Reads the inventory/equipment caches, so callers should throttle this to ~1 Hz.
+     */
+    public AirTalismanHud airTalismanHud() {
+        final int unnoted = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+        final int noted = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED);
+        final int value = (unnoted + noted) * TALISMAN_SELL_PRICE;
+        final int target = estimatedRequiredStartupCoins();
+        final int missingGp = target - totalCoinPurse() - value;
+        final int needed = missingGp <= 0 ? 0 : (int) Math.ceil(missingGp / (double) TALISMAN_SELL_PRICE);
+        return new AirTalismanHud(unnoted, noted, value, target, needed);
+    }
+
+    /** Immutable HUD snapshot of the air-talisman farming progress. */
+    public static final class AirTalismanHud {
+        public final int unnoted;
+        public final int noted;
+        public final int value;
+        public final int target;
+        public final int needed;
+
+        AirTalismanHud(int unnoted, int noted, int value, int target, int needed) {
+            this.unnoted = unnoted;
+            this.noted = noted;
+            this.value = value;
+            this.target = target;
+            this.needed = needed;
+        }
+    }
+
     private int requiredStartupCoins() {
+        // endgameRuneCost() is mage-only; a ranged restock must budget for arrows instead.
+        if (isRanged())
+            return estimatedRequiredStartupCoins();
         return this.endgame ? endgameRuneCost() : estimatedRequiredStartupCoins();
     }
 
@@ -535,8 +585,17 @@ public class SelfSufficientStartup {
     }
 
     private boolean usesMithrilArrowsOnly() {
-        return isRanged() && (this.endgame
+        return isRanged()
+                && (this.endgame
                 || (rangedLvl() >= WILLOW_SHORTBOW_LEVEL && hasMithrilCapableBow()));
+    }
+
+    private boolean hasMithrilArrows() {
+        // Only demand mithril arrows the account can actually reach; otherwise fall back to iron
+        // so an empty mithril supply cannot make the gear check unsatisfiable.
+        return Rs2Equipment.isWearing(MITHRIL_ARROW_ID)
+                || Rs2Inventory.hasItem(MITHRIL_ARROW_ID)
+                || Rs2Bank.count(MITHRIL_ARROW_ID) > 0;
     }
 
     private boolean hasMithrilCapableBow() {
@@ -667,7 +726,7 @@ public class SelfSufficientStartup {
     }
 
     private boolean hasAmmo() {
-        if (usesMithrilArrowsOnly())
+        if (usesMithrilArrowsOnly() && hasMithrilArrows())
             return mithrilArrows() > 0;
         return ironArrows() > 0 || mithrilArrows() > 0;
     }
@@ -690,7 +749,7 @@ public class SelfSufficientStartup {
         if (!Rs2Bank.isOpen())
             return false;
         if (isRanged())
-            return usesMithrilArrowsOnly()
+            return usesMithrilArrowsOnly() && hasMithrilArrows()
                     ? Rs2Bank.count(MITHRIL_ARROW_ID) > 0
                     : Rs2Bank.count(IRON_ARROW_ID) > 0 || Rs2Bank.count(MITHRIL_ARROW_ID) > 0;
         return Rs2Bank.count(MIND_RUNE_ID) > 0;
@@ -775,6 +834,7 @@ public class SelfSufficientStartup {
         this.clanWarsTeleportTries = 0;
         this.clanWarsLoadoutWithdrawn = false;
         this.equipGearWithdrawn = false;
+        this.equipGearTries = 0;
         this.clanWarsLoadoutTries = 0;
         this.lobbyWalkTries = 0;
         this.lastTp = 0L;
@@ -817,6 +877,26 @@ public class SelfSufficientStartup {
         resetMarketState();
         this.phase = Phase.HOME_TELEPORT;
         log.info("[SS] Mind rune restock - home teleporting to Lumbridge before farming air talismans");
+    }
+
+    /** Ranged counterpart of {@link #beginRuneRestock()}: leave Clan Wars, buy arrows, come back. */
+    public void beginAmmoRestock() {
+        setTrainingStyle(TrainingStyle.RANGED);
+        this.restock = true;
+        this.farm = false;
+        this.endgame = true;
+        this.returnToClanWarsAfterRestock = true;
+        this.resumeTrainingAfterRestock = false;
+        this.restockFresh = true;
+        this.batchesThisRun = RESTOCK_BATCHES;
+        this.talismanBatch = 1;
+        this.gearIndex = 0;
+        this.bankChecked = true;
+        this.tpTries = 0;
+        this.lastTp = 0L;
+        resetMarketState();
+        this.phase = Phase.HOME_TELEPORT;
+        log.info("[SS] Mithril arrow restock - home teleporting to Lumbridge before restocking arrows");
     }
 
     private void startRestockPhases(boolean endgameRuneGrind) {
@@ -892,7 +972,7 @@ public class SelfSufficientStartup {
             this.lastGroundRefreshAt = 0L;
             return;
         }
-        int talismans = Rs2Inventory.count(AIR_TALISMAN_ID);
+        int talismans = Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
         int noted = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED);
         int coinsNow = coins();
         boolean allGearOwned = allGearOwnedOrEquipped();
@@ -925,6 +1005,7 @@ public class SelfSufficientStartup {
             this.phase = (!this.restock && trainNeeded()) ? trainEntryPhase() : Phase.DONE;
         } else if (allGearOwned && suppliesAvailable) {
             this.equipGearWithdrawn = false;
+            this.equipGearTries = 0;
             this.phase = Phase.EQUIP_GEAR;
         } else if (!this.farm && hasEnoughCoinsForStartup()) {
             withdrawStartupCoins();
@@ -1023,12 +1104,65 @@ public class SelfSufficientStartup {
     }
 
     private boolean allGearEquipped() {
+        return missingGearNames().isEmpty();
+    }
+
+    /**
+     * Ranged account already set up for the Clan Wars FFA loop: required/optional gear is worn
+     * and there are plenty of mithril arrows carried or equipped, so startup can be skipped
+     * without a bank trip.
+     *
+     * @param atClanWars caller-supplied check, so the instanced FFA arena (y &gt; 4000, which
+     *                   {@link #isAtClanWarsArea()} does not cover) also counts as Clan Wars.
+     */
+    public boolean isClanWarsFfaReady(boolean atClanWars) {
+        return isRanged()
+                && atClanWars
+                && missingEquippedGearNames().isEmpty()
+                && mithrilArrows() > CLAN_WARS_FFA_MITHRIL_ARROW_THRESHOLD;
+    }
+
+    /**
+     * Called when startup is skipped at Clan Wars: the FFA loop only fires arrows from the ammo
+     * slot, so move a stack out of the inventory before handing over.
+     */
+    public void equipFfaAmmoIfNeeded() {
+        if (!isRanged() || Rs2Equipment.isWearing(MITHRIL_ARROW_ID))
+            return;
+        if (Rs2Inventory.hasItem(MITHRIL_ARROW_ID)) {
+            Rs2Inventory.interact(MITHRIL_ARROW_ID, "Wield");
+            Global.sleep(400, 700);
+        }
+    }
+
+    private List<String> missingGearNames() {
+        List<String> missing = missingEquippedGearNames();
+        if (isRanged()) {
+            if (usesMithrilArrowsOnly() && hasMithrilArrows()) {
+                if (!Rs2Equipment.isWearing(MITHRIL_ARROW_ID))
+                    missing.add(MITHRIL_ARROW_NAME);
+            } else if (!Rs2Equipment.isWearing(IRON_ARROW_ID)
+                    && !(hasWillowOrBetterBowEquipped() && Rs2Equipment.isWearing(MITHRIL_ARROW_ID))) {
+                missing.add(IRON_ARROW_NAME);
+            }
+        }
+        return missing;
+    }
+
+    private List<String> missingEquippedGearNames() {
+        List<String> missing = new ArrayList<>();
         if (isRanged()) {
             if (!Rs2Equipment.isWearing(wantBowId()))
-                return false;
-            boolean adamantChainbody = equipAdamantChainbody();
-            boolean greenDhideChaps = equipGreenDhideChaps();
-            boolean greenDhideVambraces = equipGreenDhideVambraces();
+                missing.add(gearNameForId(wantBowId()));
+            // Count an already-worn upgrade as satisfying the kit: without this a ready account at
+            // Clan Wars (restock == false) would look like it still needs a leather body/chaps
+            // even though it is wearing the adamant chainbody / green d'hide upgrade.
+            boolean adamantChainbody = equipAdamantChainbody()
+                    || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID);
+            boolean greenDhideChaps = equipGreenDhideChaps()
+                    || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID);
+            boolean greenDhideVambraces = equipGreenDhideVambraces()
+                    || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID);
             for (String name : kit()) {
                 int id = gearIdForName(name);
                 if (isBowName(name)) continue;
@@ -1041,28 +1175,45 @@ public class SelfSufficientStartup {
                         || (rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)))) continue;
                 if (name.equals("Leather vambraces") && greenDhideVambraces) continue;
                 if (!Rs2Equipment.isWearing(name))
-                    return false;
+                    missing.add(name);
             }
             if (adamantChainbody && !Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID))
-                return false;
+                missing.add(ADAMANT_CHAINBODY_NAME);
             if (greenDhideChaps && !Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID))
-                return false;
+                missing.add(GREEN_DHIDE_CHAPS_NAME);
             if (greenDhideVambraces && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
-                return false;
+                missing.add(GREEN_DHIDE_VAMBRACES_NAME);
             if (!isHeadGearSatisfied())
-                return false;
-            if (usesMithrilArrowsOnly())
-                return Rs2Equipment.isWearing(MITHRIL_ARROW_ID);
-            return Rs2Equipment.isWearing(IRON_ARROW_ID)
-                    || (hasWillowOrBetterBowEquipped() && Rs2Equipment.isWearing(MITHRIL_ARROW_ID));
+                missing.add(currentHeadGearName());
+            return missing;
         }
         for (String name : kit()) {
             int id = gearIdForName(name);
             if (isHeadSlotItem(id, name)) continue;
             if (!Rs2Equipment.isWearing(name))
-                return false;
+                missing.add(name);
         }
-        return isHeadGearSatisfied();
+        if (!isHeadGearSatisfied())
+            missing.add(currentHeadGearName());
+        return missing;
+    }
+
+    private String currentHeadGearName() {
+        if (shouldUseBluePartyhat())
+            return BLUE_PARTYHAT_NAME;
+        if (isRanged())
+            return wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME;
+        return MAGE_HEAD_NAME;
+    }
+
+    private String gearNameForId(int id) {
+        String[] names = gearNames();
+        int[] ids = gearIds();
+        for (int i = 0; i < ids.length; i++) {
+            if (ids[i] == id)
+                return names[i];
+        }
+        return String.valueOf(id);
     }
 
     private boolean isBowName(String name) {
@@ -1321,7 +1472,7 @@ public class SelfSufficientStartup {
         }
 
         if (isRanged()) {
-            if (!usesMithrilArrowsOnly())
+            if (!usesMithrilArrowsOnly() || !hasMithrilArrows())
                 withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
             withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, mithrilArrowTarget());
         } else {
@@ -1694,7 +1845,7 @@ public class SelfSufficientStartup {
             noted = banked && !Rs2Inventory.hasItem(AIR_TALISMAN_ID)
                     && (Rs2Inventory.hasItem(AIR_TALISMAN_NOTED) || Rs2Bank.count(AIR_TALISMAN_ID) == 0);
             log.info("[SS] BANK_NOTE_BATCH attempt {}: invUnnoted={} invNoted={} bankUnnoted={} ok={}", attempt,
-                    Rs2Inventory.count(AIR_TALISMAN_ID), Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED),
+                    Rs2Inventory.itemQuantity(AIR_TALISMAN_ID), Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED),
                     Rs2Bank.count(AIR_TALISMAN_ID), noted);
         }
         if (!noted) {
@@ -2019,6 +2170,7 @@ public class SelfSufficientStartup {
         Rs2GrandExchange.closeExchange();
         Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
         this.equipGearWithdrawn = false;
+        this.equipGearTries = 0;
         this.phase = Phase.EQUIP_GEAR;
         log.info("[SS] BUY_RUNES complete (mind {}, water {}, coins left {}), moving to EQUIP_GEAR", mindRunes(), waterRunes(), coins());
     }
@@ -2059,6 +2211,7 @@ public class SelfSufficientStartup {
         Rs2GrandExchange.closeExchange();
         Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
         this.equipGearWithdrawn = false;
+        this.equipGearTries = 0;
         this.phase = Phase.EQUIP_GEAR;
         log.info("[SS] BUY_AMMO complete (iron {}, mithril {}, coins left {}), moving to EQUIP_GEAR",
                 ironArrows(), mithrilArrows(), coins());
@@ -2252,16 +2405,27 @@ public class SelfSufficientStartup {
     }
 
     private void doEquipGear() {
+        // Never withdraw again while equipping: withdrawTrainingKit() deposits equipment first, so
+        // re-entering the bank mid-equip would strip the gear we just put on and restart the cycle.
         if (this.equipGearWithdrawn) {
             if (equipTrainingKitStep())
                 return;
             if (allGearEquipped()) {
                 this.equipGearWithdrawn = false;
+                this.equipGearTries = 0;
                 finishEquipGear();
                 return;
             }
-            log.info("[SS] EQUIP_GEAR: nothing left to equip from inventory - returning to the bank");
             this.equipGearWithdrawn = false;
+            if (this.equipGearTries >= EQUIP_GEAR_MAX_TRIES) {
+                log.warn("[SS] EQUIP_GEAR: gear still incomplete after {} attempt(s) - missing {} - continuing without it",
+                        this.equipGearTries, missingGearNames());
+                this.equipGearTries = 0;
+                finishEquipGear();
+                return;
+            }
+            log.info("[SS] EQUIP_GEAR: nothing left to equip from inventory - returning to the bank (attempt {}/{})",
+                    this.equipGearTries, EQUIP_GEAR_MAX_TRIES);
         }
 
         if (allGearEquipped()) {
@@ -2283,6 +2447,7 @@ public class SelfSufficientStartup {
             Rs2Bank.closeBank();
             Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
             this.equipGearWithdrawn = true;
+            this.equipGearTries++;
         }
     }
 
@@ -2298,8 +2463,10 @@ public class SelfSufficientStartup {
             return;
         }
         if (isRanged() && !hasTrainingSupplies()) {
-            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking for training");
-            beginRestock(true);
+            // Mid-FFA restocks must come back to Clan Wars, not to the training spot.
+            boolean backToClanWars = returnToClanWars || isAtClanWarsArea();
+            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking {}", backToClanWars ? "then returning to Clan Wars" : "for training");
+            beginRestock(!backToClanWars);
             return;
         }
         if (!isRanged() && !hasTrainingSupplies()) {
@@ -2422,8 +2589,8 @@ public class SelfSufficientStartup {
             return true;
         }
         if (this.clanWarsLoadoutTries >= CLAN_WARS_LOADOUT_MAX_TRIES) {
-            log.warn("[SS] CLAN_WARS_LOADOUT: gear/supplies still incomplete after {} attempts - continuing to Clan Wars",
-                    this.clanWarsLoadoutTries);
+            log.warn("[SS] CLAN_WARS_LOADOUT: gear/supplies still incomplete after {} attempts (missing gear: {}, supplies {}) - continuing to Clan Wars",
+                    this.clanWarsLoadoutTries, missingGearNames(), hasTrainingSupplies() ? "ok" : "missing");
             this.clanWarsLoadoutWithdrawn = false;
             this.clanWarsLoadoutTries = 0;
             return true;
@@ -3021,7 +3188,7 @@ public class SelfSufficientStartup {
             return;
         }
         if (this.tpTries >= HOME_TELEPORT_MAX_TRIES) {
-            log.warn("[SS] HOME_TELEPORT: {} failed {} times - aborting the mind rune restock", HOME_TELEPORT_SPELL, this.tpTries);
+            log.warn("[SS] HOME_TELEPORT: {} failed {} times - aborting the restock", HOME_TELEPORT_SPELL, this.tpTries);
             this.phase = Phase.DONE;
             return;
         }

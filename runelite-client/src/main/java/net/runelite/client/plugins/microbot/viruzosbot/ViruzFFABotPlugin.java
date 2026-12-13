@@ -16,10 +16,10 @@ import javax.inject.Inject;
 @SuppressWarnings("unused")
 @PluginDescriptor(
 		name = PluginDescriptor.Default + "Viruz FFA Bot",
-		description = "Clanwars FFA automation bot",
+		description = "BluePhats FFA Bot",
 		tags = {"microbot", "pvp", "clanwars", "minigame", "viruz"},
 		enabledByDefault = false,
-		authors = {"Viruz Scripts"},
+		authors = {"Viruz Scripts, O12"},
 		version = ViruzFFABotScript.VERSION,
 		minClientVersion = "2.6.65",
 		isExternal = true
@@ -57,6 +57,7 @@ public class ViruzFFABotPlugin extends Plugin {
 	@Override
 	protected void shutDown() throws Exception {
 		overlayManager.remove(hudOverlay);
+		hudOverlay.dispose();
 		if (botControl != null) botControl.shutdown();
 		script.shutdown();
 	}

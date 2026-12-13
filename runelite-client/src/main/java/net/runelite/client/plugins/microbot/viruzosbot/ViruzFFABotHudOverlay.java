@@ -1,614 +1,750 @@
 package net.runelite.client.plugins.microbot.viruzosbot;
 
+import net.runelite.client.input.MouseAdapter;
+import net.runelite.client.input.MouseListener;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.util.mouse.BotEventGuard;
+import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
-import net.runelite.client.ui.overlay.OverlayPanel;
 import net.runelite.client.ui.overlay.OverlayPosition;
 
+import javax.imageio.ImageIO;
 import javax.inject.Inject;
+import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Stroke;
+import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import javax.imageio.ImageIO;
 
-public class ViruzFFABotHudOverlay extends OverlayPanel
+/**
+ * Lightweight two-tab HUD.
+ *
+ * <p>Everything is painted directly with a handful of rectangles, one cached background blit and
+ * plain strings, so there is no component tree, no progress-bar math and no per-frame image
+ * scaling. Tab 1 shows session state and per-skill XP; tab 2 lists nearby players and lets the
+ * user add/delete them from {@code nslist.txt}.
+ */
+public class ViruzFFABotHudOverlay extends Overlay
 {
 	private static final Color ACCENT = new Color(255, 122, 26);
-	private static final Color ACCENT_SOFT = new Color(255, 138, 44, 190);
-	private static final Color OVERLAY_TINT = new Color(0, 0, 0, 150);
 	private static final Color TEXT = new Color(236, 238, 241);
-	private static final Color TEXT_DIM = new Color(164, 169, 178);
-	private static final Color DIVIDER = new Color(255, 255, 255, 38);
-	private static final Color TRACK = new Color(255, 255, 255, 32);
-	private static final Color TILE_BG = new Color(255, 255, 255, 16);
-	private static final Color TILE_BORDER = new Color(255, 255, 255, 26);
+	private static final Color DIM = new Color(168, 173, 182);
+	private static final Color BORDER = new Color(255, 122, 26, 175);
+	private static final Color TINT = new Color(5, 7, 11, 135);
+	private static final Color TAB_ACTIVE = new Color(255, 122, 26, 55);
+	private static final Color TAB_HOVER = new Color(255, 255, 255, 20);
+	private static final Color DIVIDER = new Color(255, 255, 255, 28);
+	private static final Color ROW_HOVER = new Color(255, 255, 255, 16);
+	private static final Color ROW_SELECTED = new Color(255, 122, 26, 55);
+	private static final Color BUTTON_ADD = new Color(74, 168, 104);
+	private static final Color BUTTON_DELETE = new Color(178, 74, 74);
+	private static final Color BUTTON_OFF = new Color(255, 255, 255, 22);
 	private static final Color GREEN = new Color(94, 214, 128);
 	private static final Color AMBER = new Color(255, 197, 76);
 	private static final Color RED = new Color(255, 100, 100);
 
-	private static final int BADGE_HEIGHT = 15;
-	private static final int BADGE_ARC = BADGE_HEIGHT;
-	private static final int PANEL_WIDTH = 264;
-	private static final int PANEL_HEIGHT = 302;
+	private static final Font FONT_TITLE = new Font(Font.SANS_SERIF, Font.BOLD, 15);
+	private static final Font FONT_TAB = new Font(Font.SANS_SERIF, Font.BOLD, 10);
+	private static final Font FONT_LABEL = new Font(Font.SANS_SERIF, Font.BOLD, 9);
+	private static final Font FONT_BODY = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
+	private static final Font FONT_BODY_BOLD = new Font(Font.SANS_SERIF, Font.BOLD, 11);
+	private static final Font FONT_SMALL = new Font(Font.SANS_SERIF, Font.PLAIN, 10);
+
+	private static final int PANEL_WIDTH = 288;
+	private static final int PANEL_HEIGHT = 300;
 	private static final int PAD = 12;
 	private static final int CONTENT = PANEL_WIDTH - PAD * 2;
-	private static final int TILE_HEIGHT = 34;
-	private static final int TILE_GAP = 6;
-	private static final int BULLIED_ROWS = 3;
-	private static final long SESSION_CAP_MS = 5L * 60L * 60L * 1000L;
 
-	private static final int SIMPLE_WIDTH = 320;
-	private static final int SIMPLE_HEIGHT = 170;
-	private static final int SIMPLE_PAD = 10;
-	private static final int SIMPLE_CONTENT = SIMPLE_WIDTH - SIMPLE_PAD * 2;
-	private static final int SIMPLE_LINE = 16;
-	private static final Color SIMPLE_TINT = new Color(0, 0, 0, 160);
+	private static final int TAB_STATUS = 0;
+	private static final int TAB_PLAYERS = 1;
+	private static final int TAB_TOP = 8;
+	private static final int TAB_HEIGHT = 22;
+	private static final int TAB_WIDTH = 68;
+	private static final int TAB_GAP = 4;
+
+	private static final int SKILL_ROWS = 3;
+	private static final int PLAYER_ROWS = 8;
+	private static final int PLAYER_ROW_HEIGHT = 19;
+	private static final int PLAYER_ROWS_TOP = 86;
+	private static final int NEARBY_RADIUS = 30;
+
+	private static final long NEARBY_REFRESH_MS = 1_500L;
+	private static final long AIR_REFRESH_MS = 1_000L;
+	private static final long FEEDBACK_MS = 4_000L;
+
+	private static final Stroke PANEL_STROKE = new BasicStroke(1f);
+	private static final Shape PANEL_SHAPE =
+			new RoundRectangle2D.Float(0f, 0f, PANEL_WIDTH, PANEL_HEIGHT, 10f, 10f);
+	private static final Dimension PANEL_SIZE = new Dimension(PANEL_WIDTH, PANEL_HEIGHT);
+	private static final AlphaComposite IMAGE_ALPHA = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.55f);
 
 	private final ViruzFFABotScript script;
 	private final ViruzFFABotConfig config;
+
+	private final Rectangle[] tabHits = {new Rectangle(), new Rectangle()};
+	private final Rectangle[] rowHits = new Rectangle[PLAYER_ROWS];
+	private final Rectangle addHit = new Rectangle();
+	private final Rectangle deleteHit = new Rectangle();
+
+	private int activeTab = TAB_STATUS;
+	private int hoverTab = -1;
+	private int hoverRow = -1;
+	private int hoverButton = 0;
+
+	private String selectedPlayer;
+	private String feedback;
+	private long feedbackUntilMs;
+
+	private List<ViruzFFABotScript.NearbyPlayer> nearby = Collections.emptyList();
+	private long nextNearbyRefreshMs;
+	private SelfSufficientStartup.AirTalismanHud airHud;
+	private long nextAirRefreshMs;
+
+	private boolean mouseHooked;
 
 	private BufferedImage bg;
 	private boolean bgTried;
 	private BufferedImage bgScaled;
 	private int bgW;
 	private int bgH;
+	private BufferedImage composedBg;
+
+	private final MouseListener mouseListener = new MouseAdapter()
+	{
+		@Override
+		public MouseEvent mouseMoved(MouseEvent event)
+		{
+			if (BotEventGuard.isSynthetic())
+			{
+				return event;
+			}
+			Point point = localPoint(event);
+			if (point == null)
+			{
+				hoverTab = -1;
+				hoverRow = -1;
+				hoverButton = 0;
+			}
+			else
+			{
+				updateHover(point);
+			}
+			return event;
+		}
+
+		@Override
+		public MouseEvent mouseExited(MouseEvent event)
+		{
+			hoverTab = -1;
+			hoverRow = -1;
+			hoverButton = 0;
+			return event;
+		}
+
+		@Override
+		public MouseEvent mousePressed(MouseEvent event)
+		{
+			if (BotEventGuard.isSynthetic() || event.getButton() != MouseEvent.BUTTON1)
+			{
+				return event;
+			}
+			Point point = localPoint(event);
+			if (point == null)
+			{
+				return event;
+			}
+
+			for (int i = 0; i < tabHits.length; i++)
+			{
+				if (tabHits[i].contains(point))
+				{
+					activeTab = i;
+					hoverTab = i;
+					hoverRow = -1;
+					event.consume();
+					return event;
+				}
+			}
+
+			if (activeTab != TAB_PLAYERS)
+			{
+				return event;
+			}
+
+			if (addHit.contains(point))
+			{
+				if (canAddSelected())
+				{
+					script.requestAddTargetFromHud(selectedPlayer);
+					setFeedback("Add queued: " + selectedPlayer);
+				}
+				event.consume();
+				return event;
+			}
+			if (deleteHit.contains(point))
+			{
+				if (canDeleteSelected())
+				{
+					script.requestRemoveTargetFromHud(selectedPlayer);
+					setFeedback("Delete queued: " + selectedPlayer);
+				}
+				event.consume();
+				return event;
+			}
+
+			int rows = Math.min(nearby.size(), PLAYER_ROWS);
+			for (int i = 0; i < rows; i++)
+			{
+				if (rowHits[i].contains(point))
+				{
+					selectedPlayer = nearby.get(i).name;
+					hoverRow = i;
+					event.consume();
+					return event;
+				}
+			}
+			return event;
+		}
+	};
 
 	@Inject
 	public ViruzFFABotHudOverlay(ViruzFFABotScript script, ViruzFFABotConfig config)
 	{
 		this.script = script;
 		this.config = config;
+		for (int i = 0; i < rowHits.length; i++)
+		{
+			rowHits[i] = new Rectangle();
+		}
 		setPosition(OverlayPosition.TOP_LEFT);
 		setLayer(OverlayLayer.ABOVE_SCENE);
+		hookMouse();
 	}
 
-	private BufferedImage background()
+	private void hookMouse()
 	{
-		if (bgTried)
+		if (mouseHooked || Microbot.getMouseManager() == null)
 		{
-			return bg;
+			return;
 		}
-		bgTried = true;
-		try (InputStream in = ViruzFFABotHudOverlay.class.getResourceAsStream("viruzosbot.png"))
-		{
-			if (in != null)
-			{
-				bg = ImageIO.read(in);
-				if (bg != null)
-				{
-					return bg;
-				}
-			}
-		}
-		catch (Exception ignored)
-		{
-		}
-		try
-		{
-			File f = new File(System.getProperty("user.home"), ".microbot/viruzosbot/viruzosbot.png");
-			if (f.exists())
-			{
-				bg = ImageIO.read(f);
-			}
-		}
-		catch (Exception ignored)
-		{
-		}
-		return bg;
+		Microbot.getMouseManager().registerMouseListener(mouseListener);
+		mouseHooked = true;
 	}
 
-	private BufferedImage cover(BufferedImage src, int width, int height)
+	/** Called from the plugin on shutdown so the input listener does not leak. */
+	public void dispose()
 	{
-		if (bgScaled != null && bgW == width && bgH == height)
+		if (mouseHooked && Microbot.getMouseManager() != null)
 		{
-			return bgScaled;
+			Microbot.getMouseManager().unregisterMouseListener(mouseListener);
 		}
-		double sc = Math.max((double) width / (double) src.getWidth(), (double) height / (double) src.getHeight());
-		int sw = (int) Math.ceil(src.getWidth() * sc);
-		int sh = (int) Math.ceil(src.getHeight() * sc);
-		BufferedImage out = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = out.createGraphics();
-		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-		g.drawImage(src, (width - sw) / 2, (height - sh) / 2, sw, sh, null);
-		g.dispose();
-		bgScaled = out;
-		bgW = width;
-		bgH = height;
-		return out;
+		mouseHooked = false;
 	}
 
 	@Override
 	public Dimension render(Graphics2D g)
 	{
+		hookMouse();
 		if (config != null && config.hideHud())
 		{
 			return null;
 		}
-		if (!Microbot.isLoggedIn() || script == null)
+		if (script == null || !Microbot.isLoggedIn())
 		{
 			return null;
 		}
 
-		if (config != null && config.hudStyle() == ViruzFFABotConfig.HudStyle.SIMPLE)
-		{
-			try
-			{
-				return renderSimple(g);
-			}
-			catch (Exception e)
-			{
-				return null;
-			}
-		}
-
-		return renderFancy(g);
-	}
-
-	private Dimension renderSimple(Graphics2D g)
-	{
 		final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
-		final Font baseFont = g.getFont();
-		final Font titleFont = baseFont.deriveFont(Font.BOLD, 14f);
-		final Font labelFont = baseFont.deriveFont(Font.BOLD, 10f);
-		final Font bodyFont = baseFont.deriveFont(Font.PLAIN, 11.5f);
-
-		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-
-		drawSimpleBackground(g);
-
-		final String status = script.status != null ? script.status : "";
-		final Color statusColor = statusColor(status);
-
-		int y = SIMPLE_PAD;
-
-		g.setFont(titleFont);
-		FontMetrics titleFm = g.getFontMetrics();
-		g.setColor(ACCENT);
-		g.drawString("BluePhatsBot", SIMPLE_PAD, y + titleFm.getAscent());
-
-		g.setFont(labelFont);
-		FontMetrics labelFm = g.getFontMetrics();
-		String headerStatus = statusBadge(statusColor);
-		g.setColor(statusColor);
-		g.drawString(headerStatus, SIMPLE_WIDTH - SIMPLE_PAD - labelFm.stringWidth(headerStatus),
-				y + titleFm.getAscent());
-
-		y += 20;
-
-		g.setFont(bodyFont);
-		FontMetrics bodyFm = g.getFontMetrics();
-		String location = config != null && config.location() != null
-				? config.location().getDisplayName()
-				: "No location selected";
-		String runtime = "Runtime " + (script.playerStats != null ? script.playerStats.getRuntimeString() : "0:00:00");
-		g.setColor(TEXT_DIM);
-		g.drawString(truncate(bodyFm, location, SIMPLE_CONTENT - bodyFm.stringWidth(runtime) - 10),
-				SIMPLE_PAD, y + bodyFm.getAscent());
-		g.setColor(TEXT);
-		g.drawString(runtime, SIMPLE_WIDTH - SIMPLE_PAD - bodyFm.stringWidth(runtime),
-				y + bodyFm.getAscent());
-
-		y += SIMPLE_LINE;
-
-		g.setFont(labelFont);
-		g.setColor(TEXT_DIM);
-		g.drawString("STATUS", SIMPLE_PAD, y + labelFm.getAscent());
-		g.setFont(bodyFont);
-		drawWrapped(g, status.isEmpty() ? "Ready" : status,
-				y, statusColor);
-		y += SIMPLE_LINE * 2;
-
-		long xpEarned = script.playerStats != null ? script.playerStats.getXpEarned() : 0L;
-		int attacks = script.sessionTracker != null ? script.sessionTracker.getTotalAttacks() : 0;
-		double apm = script.sessionTracker != null ? script.sessionTracker.getAttacksPerMinute() : 0.0;
-		int reports = script.sessionTracker != null ? script.sessionTracker.getReportsFiled() : 0;
-		drawSimpleStat(g, SIMPLE_PAD, y, "XP EARNED", formatNumber(xpEarned), ACCENT, labelFont, bodyFont);
-		drawSimpleStat(g, SIMPLE_PAD + 155, y, "ATTACKS", formatNumber(attacks), TEXT, labelFont, bodyFont);
-		y += SIMPLE_LINE;
-		drawSimpleStat(g, SIMPLE_PAD, y, "ATTACKS / MIN", formatDecimal(apm), TEXT, labelFont, bodyFont);
-		drawSimpleStat(g, SIMPLE_PAD + 155, y, "REPORTS", formatNumber(reports), TEXT, labelFont, bodyFont);
-		y += SIMPLE_LINE;
-
-		long elapsed = script.sessionTracker != null ? script.sessionTracker.getSessionElapsedMs() : 0L;
-		long combat = script.sessionTracker != null ? script.sessionTracker.getCombatTimeMs() : 0L;
-		int combatPercent = elapsed > 0 ? (int) Math.round(Math.min(1.0, combat / (double) elapsed) * 100.0) : 0;
-
-		g.setFont(labelFont);
-		g.setColor(TEXT_DIM);
-		g.drawString("SESSION", SIMPLE_PAD, y + labelFm.getAscent());
-		g.setFont(bodyFont);
-		String session = formatClock(elapsed) + " / " + formatClock(SESSION_CAP_MS)
-				+ "    Combat " + combatPercent + "%";
-		g.setColor(TEXT);
-		g.drawString(truncate(bodyFm, session, SIMPLE_CONTENT - 70),
-				SIMPLE_PAD + 70, y + bodyFm.getAscent());
-		y += SIMPLE_LINE;
-
-		g.setFont(labelFont);
-		g.setColor(TEXT_DIM);
-		g.drawString("MODE", SIMPLE_PAD, y + labelFm.getAscent());
-		g.setFont(bodyFont);
-		drawWrapped(g, describeModes(), y, TEXT);
-
-		if (oldAntialias != null)
-		{
-			g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, oldAntialias);
-		}
-
-		return new Dimension(SIMPLE_WIDTH, SIMPLE_HEIGHT);
-	}
-
-	private void drawSimpleBackground(Graphics2D g)
-	{
-		BufferedImage img = background();
-		if (img != null)
-		{
-			g.drawImage(cover(img, SIMPLE_WIDTH, SIMPLE_HEIGHT), 0, 0, null);
-		}
-		g.setColor(SIMPLE_TINT);
-		g.fillRect(0, 0, SIMPLE_WIDTH, SIMPLE_HEIGHT);
-		g.setColor(ACCENT);
-		g.drawRect(0, 0, SIMPLE_WIDTH - 1, SIMPLE_HEIGHT - 1);
-	}
-
-	private void drawSimpleStat(Graphics2D g, int x, int y, String label, String value,
-								Color valueColor, Font labelFont, Font bodyFont)
-	{
-		g.setFont(labelFont);
-		g.setColor(TEXT_DIM);
-		g.drawString(label, x, y + g.getFontMetrics().getAscent());
-		g.setFont(bodyFont);
-		g.setColor(valueColor);
-		g.drawString(value, x + 95, y + g.getFontMetrics().getAscent());
-	}
-
-	private void drawWrapped(Graphics2D g, String text, int topY,
-							 Color color)
-	{
-		final FontMetrics fm = g.getFontMetrics();
-		g.setColor(color);
-
-		String remaining = text != null ? text.trim() : "";
-		for (int line = 0; line < 2 && !remaining.isEmpty(); line++)
-		{
-			final int baseline = topY + line * ViruzFFABotHudOverlay.SIMPLE_LINE + fm.getAscent();
-
-			if (line == 2 - 1 || fm.stringWidth(remaining) <= 246)
-			{
-				g.drawString(truncate(fm, remaining, 246), 64, baseline);
-				return;
-			}
-
-			int breakAt = remaining.length();
-			int lastSpace = -1;
-			for (int i = 0; i < remaining.length(); i++)
-			{
-				if (remaining.charAt(i) == ' ')
-				{
-					lastSpace = i;
-				}
-				if (fm.stringWidth(remaining.substring(0, i + 1)) > 246)
-				{
-					breakAt = i;
-					break;
-				}
-			}
-
-			int cut = lastSpace > 0 && lastSpace < breakAt ? lastSpace : Math.max(1, breakAt);
-			g.drawString(remaining.substring(0, cut).trim(), 64, baseline);
-			remaining = remaining.substring(cut).trim();
-		}
-	}
-
-	private Dimension renderFancy(Graphics2D g)
-	{
 		try
 		{
-			final Object oldAntialias = g.getRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING);
-			final Font baseFont = g.getFont();
-
-			final Font titleFont = baseFont.deriveFont(Font.BOLD, 15f);
-			final Font subtitleFont = baseFont.deriveFont(Font.PLAIN, 10.5f);
-			final Font labelFont = baseFont.deriveFont(Font.BOLD, 8.5f);
-			final Font valueFont = baseFont.deriveFont(Font.BOLD, 13.5f);
-			final Font bodyFont = baseFont.deriveFont(Font.PLAIN, 11f);
-
 			g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-
 			drawBackground(g);
-
-			final String status = script.status != null ? script.status : "";
-			final Color statusColor = statusColor(status);
-
-			int y = PAD;
-			drawHeader(g, titleFont, labelFont, y, statusColor);
-			y += 20;
-
-			drawLocationRow(g, subtitleFont, y);
-			y += 14;
-
-			drawStatusRow(g, labelFont, bodyFont, y, status, statusColor);
-			y += 14;
-
-			y = drawDivider(g, y + 4) + 6;
-
-			drawStatsGrid(g, labelFont, valueFont, y);
-			y += TILE_HEIGHT * 2 + TILE_GAP + 8;
-
-			y = drawDivider(g, y + 3) + 6;
-
-			drawBars(g, labelFont, subtitleFont, y);
-			y += 44 + 8;
-
-			y = drawDivider(g, y + 3) + 6;
-
-			drawMostBullied(g, labelFont, bodyFont, y);
-			y += 10 + BULLIED_ROWS * 18;
-
-			drawModes(g, labelFont, subtitleFont, y);
-
+			drawTabs(g);
+			if (activeTab == TAB_PLAYERS)
+			{
+				drawPlayersTab(g);
+			}
+			else
+			{
+				drawStatusTab(g);
+			}
+		}
+		catch (Exception ignored)
+		{
+			return null;
+		}
+		finally
+		{
 			if (oldAntialias != null)
 			{
 				g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, oldAntialias);
 			}
-
-			return new Dimension(PANEL_WIDTH, PANEL_HEIGHT);
 		}
-		catch (Exception e)
-		{
-			return null;
-		}
+		return PANEL_SIZE;
 	}
 
 	private void drawBackground(Graphics2D g)
 	{
-		final Shape oldClip = g.getClip();
-		final Stroke oldStroke = g.getStroke();
-		final Shape rounded = new RoundRectangle2D.Float(0.0f, 0.0f, (float) ViruzFFABotHudOverlay.PANEL_WIDTH, (float) ViruzFFABotHudOverlay.PANEL_HEIGHT, 10.0f, 10.0f);
-
-		g.setClip(rounded);
-		BufferedImage img = background();
-		if (img != null)
+		BufferedImage composed = composedBackground();
+		if (composed != null)
 		{
-			g.drawImage(cover(img, ViruzFFABotHudOverlay.PANEL_WIDTH, ViruzFFABotHudOverlay.PANEL_HEIGHT), 0, 0, null);
+			g.drawImage(composed, 0, 0, null);
 		}
-		g.setColor(OVERLAY_TINT);
-		g.fillRect(0, 0, ViruzFFABotHudOverlay.PANEL_WIDTH, ViruzFFABotHudOverlay.PANEL_HEIGHT);
-		g.setClip(oldClip);
-
-		g.setColor(ACCENT);
-		g.setStroke(new BasicStroke(1.2f));
-		g.draw(rounded);
-		g.setStroke(oldStroke);
+		g.setColor(BORDER);
+		g.setStroke(PANEL_STROKE);
+		g.draw(PANEL_SHAPE);
 	}
 
-	private void drawHeader(Graphics2D g, Font titleFont, Font labelFont, int y, Color statusColor)
+	/**
+	 * Bakes the semi-transparent logo, the readability tint and the rounded corner clip once.
+	 * Every frame then costs a single image blit instead of a composite + clip + fill.
+	 */
+	private BufferedImage composedBackground()
 	{
-		g.setFont(titleFont);
-		g.setColor(ACCENT);
-		g.drawString("BluePhatsBot", PAD, y + g.getFontMetrics().getAscent());
-		drawBadge(g, y + 1, statusBadge(statusColor), statusColor, labelFont);
+		if (composedBg != null)
+		{
+			return composedBg;
+		}
+		BufferedImage out = new BufferedImage(PANEL_WIDTH, PANEL_HEIGHT, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = out.createGraphics();
+		g.setClip(PANEL_SHAPE);
+
+		BufferedImage image = background();
+		if (image != null)
+		{
+			g.setComposite(IMAGE_ALPHA);
+			g.drawImage(cover(image, PANEL_WIDTH, PANEL_HEIGHT), 0, 0, null);
+			g.setComposite(AlphaComposite.SrcOver);
+		}
+		g.setColor(TINT);
+		g.fillRect(0, 0, PANEL_WIDTH, PANEL_HEIGHT);
+		g.dispose();
+		composedBg = out;
+		return out;
 	}
 
-	private void drawLocationRow(Graphics2D g, Font subtitleFont, int y)
+	private void drawTabs(Graphics2D g)
 	{
-		g.setFont(subtitleFont);
+		int x = PAD;
+		drawTab(g, x, TAB_STATUS, "STATUS");
+		x += TAB_WIDTH + TAB_GAP;
+		drawTab(g, x, TAB_PLAYERS, "PLAYERS");
+
+		g.setColor(DIVIDER);
+		g.fillRect(PAD, 36, CONTENT, 1);
+	}
+
+	private void drawTab(Graphics2D g, int x, int index, String label)
+	{
+		tabHits[index].setBounds(x, TAB_TOP, TAB_WIDTH, TAB_HEIGHT);
+		boolean active = activeTab == index;
+
+		if (active)
+		{
+			g.setColor(TAB_ACTIVE);
+			g.fillRoundRect(x, TAB_TOP, TAB_WIDTH, TAB_HEIGHT, 7, 7);
+			g.setColor(ACCENT);
+			g.drawRoundRect(x, TAB_TOP, TAB_WIDTH - 1, TAB_HEIGHT - 1, 7, 7);
+		}
+		else if (hoverTab == index)
+		{
+			g.setColor(TAB_HOVER);
+			g.fillRoundRect(x, TAB_TOP, TAB_WIDTH, TAB_HEIGHT, 7, 7);
+		}
+
+		g.setFont(FONT_TAB);
+		g.setColor(active ? ACCENT : DIM);
 		FontMetrics fm = g.getFontMetrics();
-		int baseline = y + fm.getAscent();
-
-		String location = config != null && config.location() != null
-				? config.location().getDisplayName()
-				: "No location selected";
-		String runtime = script.playerStats != null ? script.playerStats.getRuntimeString() : "0:00:00";
-		String runtimeText = "Runtime " + runtime;
-
-		g.setColor(TEXT_DIM);
-		g.drawString(truncate(fm, location, CONTENT - fm.stringWidth(runtimeText) - 10), PAD, baseline);
-		g.setColor(TEXT);
-		g.drawString(runtimeText, PAD + CONTENT - fm.stringWidth(runtimeText), baseline);
+		g.drawString(label, x + (TAB_WIDTH - fm.stringWidth(label)) / 2,
+				TAB_TOP + (TAB_HEIGHT - fm.getHeight()) / 2 + fm.getAscent());
 	}
 
-	private void drawStatusRow(Graphics2D g, Font labelFont, Font bodyFont, int y, String status, Color statusColor)
+	private void drawStatusTab(Graphics2D g)
 	{
-		g.setFont(labelFont);
-		FontMetrics labelFm = g.getFontMetrics();
-		g.setColor(TEXT_DIM);
-		g.drawString("STATUS", PAD, y + labelFm.getAscent());
+		drawTitle(g, 56);
 
-		g.setFont(bodyFont);
-		FontMetrics bodyFm = g.getFontMetrics();
+		final String status = script.status != null ? script.status : "";
+		final Color statusColor = statusColor(status);
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("STATUS", PAD, 74);
+		g.setFont(FONT_BODY);
 		g.setColor(statusColor);
-		g.drawString(truncate(bodyFm, status, CONTENT - 46), PAD + 46, y + bodyFm.getAscent());
+		FontMetrics bodyFm = g.getFontMetrics();
+		g.drawString(truncate(bodyFm, status.isEmpty() ? "Ready" : status, CONTENT - 52), PAD + 52, 74);
+
+		divider(g, 86);
+
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("XP SINCE START", PAD, 102);
+		g.setFont(FONT_SMALL);
+		FontMetrics smallFm = g.getFontMetrics();
+		String total = compact(script.skillXpTracker.getTotalXpGained()) + " total";
+		g.drawString(total, PANEL_WIDTH - PAD - smallFm.stringWidth(total), 102);
+
+		List<SkillXpTracker.Row> rows = script.skillXpTracker.getRows();
+		if (rows.isEmpty())
+		{
+			g.setFont(FONT_SMALL);
+			g.setColor(DIM);
+			g.drawString("No XP gained yet", PAD, 121);
+		}
+		else
+		{
+			int y = 119;
+			int shown = Math.min(SKILL_ROWS, rows.size());
+			for (int i = 0; i < shown; i++)
+			{
+				drawSkillRow(g, y, rows.get(i));
+				y += 16;
+			}
+			if (rows.size() > shown)
+			{
+				g.setFont(FONT_SMALL);
+				g.setColor(DIM);
+				g.drawString("+" + (rows.size() - shown) + " more skill(s)", PAD, y + 2);
+			}
+		}
+
+		divider(g, 174);
+
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("RUNTIME", PAD, 190);
+		g.setFont(FONT_SMALL);
+		smallFm = g.getFontMetrics();
+		String runtime = script.playerStats != null ? script.playerStats.getRuntimeString() : "0:00:00";
+		g.setColor(TEXT);
+		g.drawString(runtime, PANEL_WIDTH - PAD - smallFm.stringWidth(runtime), 190);
+
+		drawAirTalismanSectionOrSession(g);
+
+		divider(g, 264);
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("MODE", PAD, 282);
+		g.setFont(FONT_SMALL);
+		smallFm = g.getFontMetrics();
+		String modes = describeModes();
+		g.setColor(TEXT);
+		g.drawString(truncate(smallFm, modes, CONTENT - 44), PAD + 44, 282);
 	}
 
-	private void drawStatsGrid(Graphics2D g, Font labelFont, Font valueFont, int y)
+	private void drawSkillRow(Graphics2D g, int y, SkillXpTracker.Row row)
 	{
-		int tileWidth = (CONTENT - TILE_GAP) / 2;
-		long xpEarned = script.playerStats != null ? script.playerStats.getXpEarned() : 0L;
+		g.setFont(FONT_BODY_BOLD);
+		g.setColor(TEXT);
+		String left = row.skill.getName() + " " + row.startLevel
+				+ (row.levelsGained > 0 ? "(+" + row.levelsGained + ")" : "");
+		g.drawString(left, PAD, y);
+
+		g.setFont(FONT_SMALL);
+		g.setColor(DIM);
+		FontMetrics fm = g.getFontMetrics();
+		String right = compact(row.xpGained) + " xp · " + compact(row.xpPerHour) + "/hr";
+		g.drawString(right, PANEL_WIDTH - PAD - fm.stringWidth(right), y);
+	}
+
+	private void drawAirTalismanSectionOrSession(Graphics2D g)
+	{
+		final SelfSufficientStartup startup = script.selfSufficientStartup;
+		if (startup == null || !startup.isFarmingAirTalismans())
+		{
+			drawSessionSummary(g);
+			return;
+		}
+
+		final long now = System.currentTimeMillis();
+		if (airHud == null || now >= nextAirRefreshMs)
+		{
+			airHud = startup.airTalismanHud();
+			nextAirRefreshMs = now + AIR_REFRESH_MS;
+		}
+		final SelfSufficientStartup.AirTalismanHud hud = airHud;
+		if (hud == null)
+		{
+			return;
+		}
+
+		divider(g, 202);
+
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("AIR TALISMANS (FARMING)", PAD, 218);
+
+		g.setFont(FONT_BODY);
+		g.setColor(TEXT);
+		int held = hud.unnoted + hud.noted;
+		String value = held + " held" + (hud.noted > 0 ? " (" + hud.noted + " noted)" : "")
+				+ " · " + compact(hud.value) + " gp";
+		g.drawString(truncate(g.getFontMetrics(), value, CONTENT), PAD, 234);
+
+		g.setFont(FONT_SMALL);
+		g.setColor(hud.needed > 0 ? AMBER : GREEN);
+		String needed = hud.needed > 0
+				? "Need " + hud.needed + " more for " + compact(hud.target) + " gp target"
+				: "Startup target reached (" + compact(hud.target) + " gp)";
+		g.drawString(truncate(g.getFontMetrics(), needed, CONTENT), PAD, 250);
+	}
+
+	private void drawSessionSummary(Graphics2D g)
+	{
+		divider(g, 202);
+
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("SESSION", PAD, 218);
+
+		g.setFont(FONT_BODY);
+		g.setColor(TEXT);
 		int attacks = script.sessionTracker != null ? script.sessionTracker.getTotalAttacks() : 0;
 		double apm = script.sessionTracker != null ? script.sessionTracker.getAttacksPerMinute() : 0.0;
 		int reports = script.sessionTracker != null ? script.sessionTracker.getReportsFiled() : 0;
-
-		drawTile(g, PAD, y, tileWidth, "XP EARNED", formatNumber(xpEarned), ACCENT, labelFont, valueFont);
-		drawTile(g, PAD + tileWidth + TILE_GAP, y, tileWidth,
-				"ATTACKS", formatNumber(attacks), TEXT, labelFont, valueFont);
-
-		int secondRow = y + TILE_HEIGHT + TILE_GAP;
-		drawTile(g, PAD, secondRow, tileWidth,
-				"ATTACKS / MIN", formatDecimal(apm), TEXT, labelFont, valueFont);
-		drawTile(g, PAD + tileWidth + TILE_GAP, secondRow, tileWidth,
-				"REPORTS", formatNumber(reports), TEXT, labelFont, valueFont);
+		String summary = attacks + " attacks · " + String.format(Locale.ROOT, "%.1f", apm)
+				+ "/min · " + reports + " reports";
+		g.drawString(truncate(g.getFontMetrics(), summary, CONTENT), PAD, 234);
 	}
 
-	private void drawTile(Graphics2D g, int x, int y, int w, String label, String value,
-						  Color valueColor, Font labelFont, Font valueFont)
+	private void drawPlayersTab(Graphics2D g)
 	{
-		g.setColor(TILE_BG);
-		g.fillRoundRect(x, y, w, ViruzFFABotHudOverlay.TILE_HEIGHT, 8, 8);
-		g.setColor(TILE_BORDER);
-		g.drawRoundRect(x, y, w - 1, ViruzFFABotHudOverlay.TILE_HEIGHT - 1, 8, 8);
+		drawTitle(g, 56);
 
-		Shape oldClip = g.getClip();
-		g.setClip(new RoundRectangle2D.Float(x, y, w, ViruzFFABotHudOverlay.TILE_HEIGHT, 8.0f, 8.0f));
-
-		g.setFont(labelFont);
-		g.setColor(TEXT_DIM);
-		g.drawString(label, x + 9, y + 12);
-
-		g.setFont(valueFont);
-		g.setColor(valueColor);
-		g.drawString(value, x + 9, y + 27);
-
-		g.setClip(oldClip);
-	}
-
-	private void drawBars(Graphics2D g, Font labelFont, Font smallFont, int y)
-	{
-		long elapsed = script.sessionTracker != null ? script.sessionTracker.getSessionElapsedMs() : 0L;
-		long combat = script.sessionTracker != null ? script.sessionTracker.getCombatTimeMs() : 0L;
-
-		double sessionFraction = Math.min(1.0, elapsed / (double) SESSION_CAP_MS);
-		double combatFraction = elapsed > 0 ? Math.min(1.0, combat / (double) elapsed) : 0.0;
-
-		drawBarRow(g, y, "SESSION", formatClock(elapsed) + " / " + formatClock(SESSION_CAP_MS),
-				sessionFraction, ACCENT_SOFT, labelFont, smallFont);
-		drawBarRow(g, y + 22, "IN COMBAT", Math.round(combatFraction * 100.0) + "%",
-				combatFraction, GREEN, labelFont, smallFont);
-	}
-
-	private void drawBarRow(Graphics2D g, int y, String label, String right, double fraction,
-							Color color, Font labelFont, Font smallFont)
-	{
-		g.setFont(labelFont);
-		FontMetrics labelFm = g.getFontMetrics();
-		int baseline = y + labelFm.getAscent();
-		g.setColor(TEXT_DIM);
-		g.drawString(label, PAD, baseline);
-
-		g.setFont(smallFont);
-		FontMetrics smallFm = g.getFontMetrics();
-		g.drawString(right, PAD + ViruzFFABotHudOverlay.CONTENT - smallFm.stringWidth(right), baseline);
-
-		drawBar(g, y + 13, 5, fraction, color);
-	}
-
-	private void drawMostBullied(Graphics2D g, Font labelFont, Font bodyFont, int y)
-	{
-		g.setFont(labelFont);
-		g.setColor(TEXT_DIM);
-		g.drawString("MOST BULLIED", PAD, y + g.getFontMetrics().getAscent());
-		y += 10;
-
-		List<Map.Entry<String, Integer>> top = script.playerStats != null
-				? script.playerStats.getTopBullied(BULLIED_ROWS)
-				: new ArrayList<>();
-		int max = top.isEmpty() ? 0 : top.get(0).getValue();
-
-		for (int i = 0; i < BULLIED_ROWS; i++)
+		final long now = System.currentTimeMillis();
+		if (now >= nextNearbyRefreshMs)
 		{
-			if (i < top.size())
+			nearby = script.getNearbyPlayers(NEARBY_RADIUS, PLAYER_ROWS);
+			nextNearbyRefreshMs = now + NEARBY_REFRESH_MS;
+		}
+
+		divider(g, 64);
+
+		g.setFont(FONT_LABEL);
+		g.setColor(DIM);
+		g.drawString("NEARBY PLAYERS", PAD, 80);
+		g.setFont(FONT_SMALL);
+		FontMetrics smallFm = g.getFontMetrics();
+		String count = "30m · nslist " + script.getNsListSize();
+		g.drawString(count, PANEL_WIDTH - PAD - smallFm.stringWidth(count), 80);
+
+		final int rows = Math.min(nearby.size(), PLAYER_ROWS);
+		for (int i = 0; i < PLAYER_ROWS; i++)
+		{
+			Rectangle row = rowHits[i];
+			row.setBounds(PAD, PLAYER_ROWS_TOP + i * PLAYER_ROW_HEIGHT, CONTENT, PLAYER_ROW_HEIGHT - 2);
+			if (i >= rows)
 			{
-				Map.Entry<String, Integer> entry = top.get(i);
-				drawBulliedRow(g, y, entry.getKey(), entry.getValue(), max, bodyFont);
+				continue;
 			}
-			else
-			{
-				drawBulliedRow(g, y, "-", 0, max, bodyFont);
-			}
-			y += 18;
+			drawPlayerRow(g, i, nearby.get(i));
+		}
+
+		if (rows == 0)
+		{
+			g.setFont(FONT_SMALL);
+			g.setColor(DIM);
+			g.drawString("No players within " + NEARBY_RADIUS + " tiles", PAD, 120);
+		}
+
+		addHit.setBounds(PAD, 244, 128, 24);
+		deleteHit.setBounds(PAD + 136, 244, 128, 24);
+		drawButton(g, addHit, "ADD TO NSLIST", canAddSelected(), hoverButton == 1, BUTTON_ADD);
+		drawButton(g, deleteHit, "DELETE", canDeleteSelected(), hoverButton == 2, BUTTON_DELETE);
+
+		g.setFont(FONT_SMALL);
+		if (feedback != null && now < feedbackUntilMs)
+		{
+			g.setColor(ACCENT);
+			g.drawString(truncate(g.getFontMetrics(), feedback, CONTENT), PAD, 286);
+		}
+		else if (selectedPlayer != null)
+		{
+			g.setColor(DIM);
+			String selection = "Selected: " + selectedPlayer;
+			g.drawString(truncate(g.getFontMetrics(), selection, CONTENT), PAD, 286);
 		}
 	}
 
-	private void drawBulliedRow(Graphics2D g, int y, String name, int count, int max, Font bodyFont)
+	private void drawPlayerRow(Graphics2D g, int index, ViruzFFABotScript.NearbyPlayer player)
 	{
-		g.setFont(bodyFont);
+		final Rectangle row = rowHits[index];
+		final boolean selected = player.name.equalsIgnoreCase(selectedPlayer);
+		final boolean inList = script.isNameInNsList(player.name);
+
+		if (selected)
+		{
+			g.setColor(ROW_SELECTED);
+			g.fillRoundRect(row.x, row.y, row.width, row.height, 6, 6);
+			g.setColor(ACCENT);
+			g.fillRect(row.x, row.y + 3, 2, row.height - 6);
+		}
+		else if (hoverRow == index)
+		{
+			g.setColor(ROW_HOVER);
+			g.fillRoundRect(row.x, row.y, row.width, row.height, 6, 6);
+		}
+
+		final int baseline = row.y + 13;
+		g.setFont(FONT_BODY_BOLD);
+		g.setColor(selected ? ACCENT : TEXT);
 		FontMetrics fm = g.getFontMetrics();
-		int baseline = y + fm.getAscent();
-		String countText = String.valueOf(count);
-		int countWidth = fm.stringWidth(countText);
+		int nameWidth = CONTENT - 116;
+		g.drawString(truncate(fm, player.name, nameWidth), row.x + 8, baseline);
 
-		g.setColor(count > 0 ? TEXT : TEXT_DIM);
-		g.drawString(truncate(fm, name, CONTENT - countWidth - 12), PAD, baseline);
+		g.setFont(FONT_SMALL);
+		fm = g.getFontMetrics();
+		g.setColor(DIM);
+		String info = "Lv " + player.combatLevel + " · " + player.distance + "m";
+		g.drawString(info, row.x + CONTENT - 22 - fm.stringWidth(info), baseline);
 
-		g.setColor(TEXT_DIM);
-		g.drawString(countText, PAD + CONTENT - countWidth, baseline);
-
-		double fraction = max > 0 ? count / (double) max : 0.0;
-		drawBar(g, y + 12, 3, fraction, ACCENT_SOFT);
+		if (inList)
+		{
+			g.setColor(GREEN);
+			g.drawString("✓", row.x + CONTENT - 14, baseline);
+		}
 	}
 
-	private void drawModes(Graphics2D g, Font labelFont, Font smallFont, int y)
+	private void drawButton(Graphics2D g, Rectangle bounds, String label, boolean enabled,
+							boolean hovered, Color color)
 	{
-		g.setFont(labelFont);
-		FontMetrics labelFm = g.getFontMetrics();
-		g.setColor(TEXT_DIM);
-		g.drawString("MODE", PAD, y + labelFm.getAscent());
+		if (!enabled)
+		{
+			g.setColor(BUTTON_OFF);
+			g.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 7, 7);
+			g.setColor(new Color(255, 255, 255, 30));
+			g.drawRoundRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 1, 7, 7);
+			g.setFont(FONT_TAB);
+			g.setColor(DIM);
+		}
+		else
+		{
+			Color fill = hovered ? color.brighter() : color;
+			g.setColor(new Color(fill.getRed(), fill.getGreen(), fill.getBlue(), 90));
+			g.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, 7, 7);
+			g.setColor(new Color(fill.getRed(), fill.getGreen(), fill.getBlue(), 190));
+			g.drawRoundRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 1, 7, 7);
+			g.setFont(FONT_TAB);
+			g.setColor(TEXT);
+		}
 
-		g.setFont(smallFont);
-		FontMetrics smallFm = g.getFontMetrics();
-		String modes = describeModes();
-		int available = CONTENT - 34;
-		String text = truncate(smallFm, modes, available);
-		g.setColor(TEXT);
-		g.drawString(text, PAD + CONTENT - smallFm.stringWidth(text), y + smallFm.getAscent());
+		FontMetrics fm = g.getFontMetrics();
+		g.drawString(label, bounds.x + (bounds.width - fm.stringWidth(label)) / 2,
+				bounds.y + (bounds.height - fm.getHeight()) / 2 + fm.getAscent());
 	}
 
-	private int drawDivider(Graphics2D g, int y)
+	private void drawTitle(Graphics2D g, int baseline)
+	{
+		g.setFont(FONT_TITLE);
+		g.setColor(ACCENT);
+		g.drawString("BluePhatsBot", PAD, baseline);
+
+		g.setFont(FONT_SMALL);
+		g.setColor(DIM);
+		FontMetrics fm = g.getFontMetrics();
+		String version = "v" + ViruzFFABotScript.VERSION;
+		g.drawString(version, PANEL_WIDTH - PAD - fm.stringWidth(version), baseline);
+	}
+
+	private static void divider(Graphics2D g, int y)
 	{
 		g.setColor(DIVIDER);
 		g.fillRect(PAD, y, CONTENT, 1);
-		return y + 1;
 	}
 
-	private void drawBadge(Graphics2D g, int topY, String text, Color color, Font labelFont)
+	private boolean canAddSelected()
 	{
-		g.setFont(labelFont);
-		FontMetrics fm = g.getFontMetrics();
-		int dot = 5;
-		int badgeWidth = 9 + dot + 5 + fm.stringWidth(text) + 9;
-		int x = 252 - badgeWidth;
-
-		g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 45));
-		g.fillRoundRect(x, topY, badgeWidth, BADGE_HEIGHT, BADGE_ARC, BADGE_ARC);
-		g.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 170));
-		g.drawRoundRect(x, topY, badgeWidth - 1, BADGE_HEIGHT - 1, BADGE_ARC, BADGE_ARC);
-
-		g.setColor(color);
-		g.fillOval(x + 9, topY + (BADGE_HEIGHT - dot) / 2, dot, dot);
-		g.drawString(text, x + 9 + dot + 5,
-				topY + (BADGE_HEIGHT - fm.getHeight()) / 2 + fm.getAscent());
+		return selectedPlayer != null && !script.isNameInNsList(selectedPlayer);
 	}
 
-	private static void drawBar(Graphics2D g, int y, int h, double fraction, Color color)
+	private boolean canDeleteSelected()
 	{
-		double clamped = Math.max(0.0, Math.min(1.0, fraction));
-		Shape track = new RoundRectangle2D.Float(PAD, y, CONTENT, h, h, h);
+		return selectedPlayer != null && script.isNameInNsList(selectedPlayer);
+	}
 
-		g.setColor(TRACK);
-		g.fill(track);
+	private void setFeedback(String message)
+	{
+		this.feedback = message;
+		this.feedbackUntilMs = System.currentTimeMillis() + FEEDBACK_MS;
+	}
 
-		int fillWidth = (int) Math.round(ViruzFFABotHudOverlay.CONTENT * clamped);
-		if (fillWidth > 0)
+	private Point localPoint(MouseEvent event)
+	{
+		if (config != null && config.hideHud())
 		{
-			Shape oldClip = g.getClip();
-			g.setClip(track);
-			g.setColor(color);
-			g.fillRect(ViruzFFABotHudOverlay.PAD, y, fillWidth, h);
-			g.setClip(oldClip);
+			return null;
+		}
+		if (!Microbot.isLoggedIn())
+		{
+			return null;
+		}
+		final Rectangle bounds = getBounds();
+		if (bounds == null || bounds.width <= 0 || bounds.height <= 0)
+		{
+			return null;
+		}
+		final Point point = event.getPoint();
+		if (!bounds.contains(point))
+		{
+			return null;
+		}
+		return new Point(point.x - bounds.x, point.y - bounds.y);
+	}
+
+	private void updateHover(Point point)
+	{
+		hoverTab = -1;
+		hoverRow = -1;
+		hoverButton = 0;
+
+		for (int i = 0; i < tabHits.length; i++)
+		{
+			if (tabHits[i].contains(point))
+			{
+				hoverTab = i;
+				break;
+			}
+		}
+
+		if (activeTab != TAB_PLAYERS)
+		{
+			return;
+		}
+
+		if (addHit.contains(point))
+		{
+			hoverButton = canAddSelected() ? 1 : 0;
+			return;
+		}
+		if (deleteHit.contains(point))
+		{
+			hoverButton = canDeleteSelected() ? 2 : 0;
+			return;
+		}
+
+		int rows = Math.min(nearby.size(), PLAYER_ROWS);
+		for (int i = 0; i < rows; i++)
+		{
+			if (rowHits[i].contains(point))
+			{
+				hoverRow = i;
+				return;
+			}
 		}
 	}
 
@@ -644,43 +780,78 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		}
 		if (value.contains("paused") || value.contains("waiting") || value.contains("afk")
 				|| value.contains("break") || value.contains("hesitat") || value.contains("cooldown")
-				|| value.contains("idle") || value.contains("stopped"))
+				|| value.contains("idle") || value.contains("stopped") || value.contains("restock"))
 		{
 			return AMBER;
 		}
 		if (value.contains("attack") || value.contains("focus") || value.contains("protect")
 				|| value.contains("drag") || value.contains("lure") || value.contains("walk")
-				|| value.contains("back at") || value.contains("returning"))
+				|| value.contains("back at") || value.contains("returning") || value.contains("farm"))
 		{
 			return GREEN;
 		}
 		return ACCENT;
 	}
 
-	private static String statusBadge(Color color)
+	private BufferedImage background()
 	{
-		if (GREEN.equals(color))
+		if (bgTried)
 		{
-			return "ACTIVE";
+			return bg;
 		}
-		if (AMBER.equals(color))
+		bgTried = true;
+		try (InputStream in = ViruzFFABotHudOverlay.class.getResourceAsStream("viruzosbot.png"))
 		{
-			return "IDLE";
+			if (in != null)
+			{
+				bg = ImageIO.read(in);
+				if (bg != null)
+				{
+					return bg;
+				}
+			}
 		}
-		if (RED.equals(color))
+		catch (Exception ignored)
 		{
-			return "ALERT";
 		}
-		return "READY";
+		try
+		{
+			File file = new File(System.getProperty("user.home"), ".microbot/viruzosbot/viruzosbot.png");
+			if (file.exists())
+			{
+				bg = ImageIO.read(file);
+			}
+		}
+		catch (Exception ignored)
+		{
+		}
+		return bg;
+	}
+
+	private BufferedImage cover(BufferedImage source, int width, int height)
+	{
+		if (bgScaled != null && bgW == width && bgH == height)
+		{
+			return bgScaled;
+		}
+		double scale = Math.max((double) width / source.getWidth(), (double) height / source.getHeight());
+		int scaledWidth = (int) Math.ceil(source.getWidth() * scale);
+		int scaledHeight = (int) Math.ceil(source.getHeight() * scale);
+		BufferedImage out = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = out.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		g.drawImage(source, (width - scaledWidth) / 2, (height - scaledHeight) / 2,
+				scaledWidth, scaledHeight, null);
+		g.dispose();
+		bgScaled = out;
+		bgW = width;
+		bgH = height;
+		return out;
 	}
 
 	private static String truncate(FontMetrics fm, String text, int maxWidth)
 	{
-		if (text == null)
-		{
-			return "";
-		}
-		if (maxWidth <= 0)
+		if (text == null || maxWidth <= 0)
 		{
 			return "";
 		}
@@ -688,7 +859,6 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		{
 			return text;
 		}
-
 		String ellipsis = "…";
 		int ellipsisWidth = fm.stringWidth(ellipsis);
 		int end = text.length();
@@ -699,29 +869,20 @@ public class ViruzFFABotHudOverlay extends OverlayPanel
 		return text.substring(0, end) + ellipsis;
 	}
 
-	private static String formatNumber(long value)
+	private static String compact(long value)
 	{
 		if (value >= 1_000_000L)
 		{
 			return String.format(Locale.ROOT, "%.2fM", value / 1_000_000.0);
 		}
-		if (value >= 10_000L)
+		if (value >= 100_000L)
+		{
+			return String.format(Locale.ROOT, "%.0fk", value / 1_000.0);
+		}
+		if (value >= 1_000L)
 		{
 			return String.format(Locale.ROOT, "%.1fk", value / 1_000.0);
 		}
 		return String.format(Locale.ROOT, "%,d", value);
-	}
-
-	private static String formatDecimal(double value)
-	{
-		return String.format(Locale.ROOT, "%.1f", value);
-	}
-
-	private static String formatClock(long ms)
-	{
-		long hours = ms / 3_600_000L;
-		long minutes = (ms % 3_600_000L) / 60_000L;
-		long seconds = (ms % 60_000L) / 1_000L;
-		return String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds);
 	}
 }

@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.50";
+	static final String VERSION = "1.0.55";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -155,6 +155,7 @@ public class ViruzFFABotScript extends Script
 	private static final String RUNE_ARROW = "Rune arrow";
 	private static final String ADAMANT_ARROW = "Adamant arrow";
 	private static final String MITHRIL_ARROW = "Mithril arrow";
+	private static final int MITHRIL_ARROW_ID = 888;
 	private final WorldArea AT_LOBBY = new WorldArea(3128, 3625, 7, 7, 0);
 	private final WorldArea SAFE_ZONE = new WorldArea(3318, 4748, 21, 12, 0);
 	private final WorldArea IN_FFA = new WorldArea(3274, 4760, 106, 94, 0);
@@ -167,7 +168,7 @@ public class ViruzFFABotScript extends Script
 	private final WorldArea SECOND_TOWER1 = new WorldArea(3364, 4812, 3, 6, 0);
 	private final WorldArea SECOND_TOWER2 = new WorldArea(3366, 4812, 4, 3, 0);
 	private final WorldArea SECOND_TOWER3 = new WorldArea(3369, 4806, 5, 9, 0);
-	private static final WorldArea DRAG_HOME = new WorldArea(3318, 4761, 14, 6, 0);
+	private static final WorldArea DRAG_HOME = new WorldArea(3326, 4761, 10, 6, 0);
 	private static final WorldPoint DRAG_EAST_PRE = new WorldPoint(3337, 4761, 0);
 	private static final WorldPoint DRAG_WEST_PRE = new WorldPoint(3317, 4761, 0);
 	private static final WorldPoint DRAG_EAST = new WorldPoint(3376, 4762, 0);
@@ -230,7 +231,7 @@ public class ViruzFFABotScript extends Script
 	Timer timer2;
 	private final Timer arrowCheckTimer = new Timer(0L);
 	private boolean isAttacking = false;
-	private Set<String> attackSet = new HashSet<>();
+	private final Set<String> attackSet = ConcurrentHashMap.newKeySet();
 	private final Set<String> miaSuspendedTargets = ConcurrentHashMap.newKeySet();
 	private final Set<String> clanMembers = new HashSet<>();
 	private final Set<String> lureDragSet = new HashSet<>();
@@ -252,9 +253,11 @@ public class ViruzFFABotScript extends Script
 	private static final String BLUE_PHAT_NAME = "Blue partyhat";
 	private static final String STAFF_OF_AIR = "Staff of air";
 	private static final int LOW_MIND_RUNE_THRESHOLD = 1000;
+	private static final int LOW_MITHRIL_ARROW_THRESHOLD = 50;
+	private static final long MITHRIL_ARROW_CHECK_INTERVAL_MS = 10_000L;
 	private static final int MAGIC_CASTING_STYLE = 4;
 	private static final int MAGIC_DEFENSIVE_CASTING_STYLE = 5;
-	private final Set<String> targets = new HashSet<>();
+	private final Set<String> targets = ConcurrentHashMap.newKeySet();
 	private final Set<String> bluePhatNames = new HashSet<>();
 	private final Map<String, WorldArea> areaMap = new HashMap<>();
 	private static final Set<Integer> MAGIC_ATTACK_ANIMATIONS = Set.of(1162, 1163, 1164, 1165, 1978, 1979);
@@ -311,6 +314,8 @@ public class ViruzFFABotScript extends Script
 	private long nextAttackListReloadAtMs = 0L;
 	private volatile boolean reloadNsListRequested = false;
 	private volatile boolean trackerScanRequested = false;
+	private volatile String hudAddTargetRequest = null;
+	private volatile String hudRemoveTargetRequest = null;
 	double energyBoost = 0.0;
 	private long lastEnergyBoostTime = System.currentTimeMillis();
 	private long nextEnergyBoostCheck = System.currentTimeMillis() + 60000;
@@ -330,7 +335,8 @@ public class ViruzFFABotScript extends Script
 	final NonTargetTracker nonTargetTracker = new NonTargetTracker();
 	final MiaTracker miaTracker = new MiaTracker();
 	final PlayerStats playerStats = new PlayerStats();
-	private final SelfSufficientStartup selfSufficientStartup = new SelfSufficientStartup();
+	final SkillXpTracker skillXpTracker = new SkillXpTracker();
+	final SelfSufficientStartup selfSufficientStartup = new SelfSufficientStartup();
 	private TutorialIslandScript tutorialIslandScript;
 	private boolean selfSufficientStartupDecided = false;
 	private boolean selfSufficientStartupDone = false;
@@ -345,6 +351,7 @@ public class ViruzFFABotScript extends Script
 	private static final long MIA_SCAN_MAX_INTERVAL_MS = 35L * 60L * 1000L;
 	private long nextTrackerInfoSaveMs = System.currentTimeMillis() + 60_000L;
 	private long nextMindRuneCheckMs = System.currentTimeMillis() + 10L * 60L * 1000L;
+	private long nextMithrilArrowCheckMs = 0L;
 	private long noValidTargetCooldownUntilMs = 0L;
 	private static final int MAX_SAFE_ZONE_RETURN_ATTEMPTS = 8;
 	private boolean safeZoneEscapeActive = false;
@@ -691,8 +698,40 @@ public class ViruzFFABotScript extends Script
 
 	private void log(String message) { log.info(message); }
 	private WorldPoint getLocalPlayerLocation() {
-		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
-		return local != null ? local.getWorldLocation() : null;
+		// Rs2Player.getWorldLocation() reads a per-tick cache (rs2PlayerStateCache) and uses a
+		// non-throwing client-thread hop. ActorModel.getWorldLocation() instead uses
+		// ClientThread.invoke(), which throws "Timed out waiting for client thread" whenever the
+		// client thread is busy (death screen, region rebuild, GC pause).
+		return Rs2Player.getWorldLocation();
+	}
+	// A frozen client thread cannot run invoke() tasks, and every blocking hop then stalls the
+	// script thread until the 10s timeout. Skip whole ticks while the game tick is not advancing
+	// so the script never queues client-thread work behind a frozen client.
+	private static final long CLIENT_STALL_TIMEOUT_MS = 3000L;
+	private int lastSeenClientTick = -1;
+	private long lastClientTickAdvanceMs = 0L;
+	private long lastClientStallLogMs = 0L;
+
+	private boolean clientThreadStalled() {
+		final int tick = Microbot.getClient().getTickCount();
+		final long now = System.currentTimeMillis();
+		if (tick != lastSeenClientTick) {
+			lastSeenClientTick = tick;
+			lastClientTickAdvanceMs = now;
+			return false;
+		}
+		if (lastClientTickAdvanceMs == 0L) {
+			lastClientTickAdvanceMs = now;
+			return false;
+		}
+		if (now - lastClientTickAdvanceMs <= CLIENT_STALL_TIMEOUT_MS) {
+			return false;
+		}
+		if (now - lastClientStallLogMs >= 30_000L) {
+			lastClientStallLogMs = now;
+			log("Client thread stalled for " + (now - lastClientTickAdvanceMs) + "ms, pausing this tick");
+		}
+		return true;
 	}
 	private long lastInCombatMs = 0L;
 	private boolean wasInFfaArea = false;
@@ -741,7 +780,12 @@ public class ViruzFFABotScript extends Script
 					sessionInitialized.set(true);
 				}
 				if (!Microbot.isLoggedIn()) return;
+				// Do this before super.run(): the base guard itself hops to the client thread for
+				// run energy and would otherwise burn the full 10s timeout during a client freeze.
+				if (clientThreadStalled()) return;
 				if (!super.run()) return;
+				this.skillXpTracker.poll();
+				this.applyHudTargetRequests();
 				if (runTutorialIslandIfNeeded()) {
 					return;
 				}
@@ -966,6 +1010,21 @@ public class ViruzFFABotScript extends Script
 						+ ") - skipping self-sufficient startup");
 				queueFeroxTeleportIfNeeded();
 				return false;
+			}
+			// A ranged account already standing at Clan Wars with its gear on and plenty of
+			// mithril arrows does not need the startup bank check at all.
+			if (isRangedWeaponEquipped()) {
+				this.selfSufficientStartup.setTrainingStyle(SelfSufficientStartup.TrainingStyle.RANGED);
+				if (this.selfSufficientStartup.isClanWarsFfaReady(isAtClanWars())) {
+					this.selfSufficientStartup.equipFfaAmmoIfNeeded();
+					this.selfSufficientStartupDone = true;
+					this.status = "Ranged loadout ready - starting the FFA loop";
+					this.log("Ranged account already geared at Clan Wars with more than "
+							+ SelfSufficientStartup.CLAN_WARS_FFA_MITHRIL_ARROW_THRESHOLD
+							+ " mithril arrows - skipping bank check and self-sufficient startup");
+					queueFeroxTeleportIfNeeded();
+					return false;
+				}
 			}
 			this.log("Skip criteria not met (melee gear owned needs Attack/Strength/Defence "
 					+ SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD
@@ -1194,6 +1253,10 @@ public class ViruzFFABotScript extends Script
 				checkMindRunes();
 				nextMindRuneCheckMs = now + 10L * 60L * 1000L;
 			}
+			if (now >= nextMithrilArrowCheckMs) {
+				checkMithrilArrows();
+				nextMithrilArrowCheckMs = now + MITHRIL_ARROW_CHECK_INTERVAL_MS;
+			}
 			int delay = (int) Math.max(100, Rs2Random.between(250, 500) * (1.0 - aiAssistant.getPlayerProfiles().size() * 0.001));
 			delay = Math.min(delay, 600);
 			this.sleepWithFatigue(delay, delay);
@@ -1214,7 +1277,7 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private void initializeAreaMap() {
-		this.areaMap.put("Portal", new WorldArea(3318, 4760, 14, 6, 0));
+		this.areaMap.put("Portal", new WorldArea(3323, 4760, 10, 6, 0));
 		this.areaMap.put("Middle", new WorldArea(3324, 4770, 10, 7, 0));
 		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 5, 2, 0));
 		this.areaMap.put("Lava single", new WorldArea(3313, 4797, 6, 3, 0));
@@ -1453,17 +1516,17 @@ public class ViruzFFABotScript extends Script
 		if (this.isPrayerOffEnabled() && !isPlayerInCombat(localPlayer)) {
 			this.turnPrayersOff();
 		}
+		final WorldPoint localLoc = getLocalPlayerLocation();
+		final boolean localInSpecialArea = localLoc == null
+				|| this.AT_LOBBY.contains(localLoc)
+				|| this.SAFE_ZONE.contains(localLoc)
+				|| this.STUCK.contains(localLoc);
 		if (!this.isQuickprayersEnabled() && this.isSwitchPrayersEnabled() && isPlayerInCombat(localPlayer)
-				&& !this.AT_LOBBY.contains(localPlayer.getWorldLocation())
-				&& !this.SAFE_ZONE.contains(localPlayer.getWorldLocation())
-				&& !this.STUCK.contains(localPlayer.getWorldLocation())) {
+				&& !localInSpecialArea) {
 			this.checkPrayers();
 		}
-		if (this.isProtectBluePhatsEnabled()
-				&& !this.AT_LOBBY.contains(localPlayer.getWorldLocation())
-				&& !this.SAFE_ZONE.contains(localPlayer.getWorldLocation())
-				&& !this.STUCK.contains(localPlayer.getWorldLocation())) {
-			Player attacker = findAttackerOfBluePhat(localPlayer);
+		if (this.isProtectBluePhatsEnabled() && !localInSpecialArea) {
+			Player attacker = findAttackerOfBluePhat(localPlayer, localLoc);
 			if (attacker != null && !isPlayerInCombat(localPlayer)) {
 				this.status = "Protecting BluePhat from " + attacker.getName();
 				Rectangle clickbox = getActorClickbox(attacker);
@@ -1709,11 +1772,6 @@ public class ViruzFFABotScript extends Script
 	private boolean playerExists(Actor actor) {
 		if (actor == null) return false;
 		if (actor instanceof Rs2PlayerModel) {
-			// Cached player snapshots (built from Microbot.getRs2PlayerCache()) already carry resolved
-			// player references, so existence is checked without a client-thread round trip. Routing
-			// through Actor#getWorldLocation here meant every target-validation tick hopped via
-			// ClientThread.invoke and could blow the 10s client-thread task timeout while the attack
-			// loop was trying to run.
 			return ((Rs2PlayerModel) actor).getPlayer() != null;
 		}
 		return Microbot.getClientThread().runOnClientThreadOptional(() -> actor.getWorldLocation() != null).orElse(false);
@@ -1721,10 +1779,14 @@ public class ViruzFFABotScript extends Script
 
 	private double distanceBetween(Rs2PlayerModel a, Rs2PlayerModel b) {
 		if (a == null || b == null) return Double.MAX_VALUE;
-		WorldPoint la = a.getWorldLocation();
-		WorldPoint lb = b.getWorldLocation();
-		if (la == null || lb == null) return Double.MAX_VALUE;
-		return Math.hypot(la.getX() - lb.getX(), la.getY() - lb.getY());
+		try {
+			WorldPoint la = getLocalPlayerLocation();
+			WorldPoint lb = b.getWorldLocation();
+			if (la == null || lb == null) return Double.MAX_VALUE;
+			return Math.hypot(la.getX() - lb.getX(), la.getY() - lb.getY());
+		} catch (RuntimeException e) {
+			return Double.MAX_VALUE;
+		}
 	}
 
 	private Actor getInteractingWithMe() {
@@ -2173,28 +2235,37 @@ public class ViruzFFABotScript extends Script
 		return Rs2Player.attack(rpm);
 	}
 
-	private Rs2PlayerModel findAttackerOfBluePhat(Rs2PlayerModel localPlayer) {
+	private Rs2PlayerModel findAttackerOfBluePhat(Rs2PlayerModel localPlayer, WorldPoint localLoc) {
 		if (!playerExists(localPlayer) || this.bluePhatNames.isEmpty()) return null;
-		String localName = localPlayer.getName() != null ? localPlayer.getName().toLowerCase(Locale.ROOT).trim() : "";
-		WorldPoint localLoc = localPlayer.getWorldLocation();
 		if (localLoc == null) return null;
-		return getPlayers(p -> p != null && p.getName() != null
-				&& !p.getName().toLowerCase(Locale.ROOT).trim().equals(localName)
-				&& p.getWorldLocation() != null
-				&& distanceBetween(localPlayer, p) <= MAX_TARGET_DISTANCE
-				&& this.IN_FFA.contains(p.getWorldLocation())
-				&& isAttackerOfBluePhat(p))
-				.min(Comparator.comparingDouble(p -> {
-					WorldPoint loc = p.getWorldLocation();
-					return loc == null ? Double.MAX_VALUE : localLoc.distanceTo(loc);
-				}))
-				.orElse(null);
+		final String localName = normalizeActorName(localPlayer.getName());
+
+		Rs2PlayerModel best = null;
+		double bestDistance = Double.MAX_VALUE;
+		try {
+			for (Rs2PlayerModel p : getPlayers(Objects::nonNull).collect(Collectors.toList())) {
+				if (p == null || !playerExists(p)) continue;
+				String name = p.getName();
+				if (name == null) continue;
+				String key = name.toLowerCase(Locale.ROOT).trim();
+				if (key.isEmpty() || key.equals(localName)) continue;
+				WorldPoint loc = p.getWorldLocation();
+				if (loc == null || !this.IN_FFA.contains(loc)) continue;
+				double distance = localLoc.distanceTo(loc);
+				if (distance > MAX_TARGET_DISTANCE || distance >= bestDistance) continue;
+				if (!isAttackerOfBluePhat(p, key)) continue;
+				best = p;
+				bestDistance = distance;
+			}
+		} catch (RuntimeException e) {
+			return best;
+		}
+		return best;
 	}
 
-	private boolean isAttackerOfBluePhat(Rs2PlayerModel p) {
+	private boolean isAttackerOfBluePhat(Rs2PlayerModel p, String attackerName) {
 		if (!playerExists(p)) return false;
-		String attackerName = normalizeActorName(p.getName());
-		if (attackerName.isEmpty()) return false;
+		if (attackerName == null || attackerName.isEmpty()) return false;
 		if (this.protectBluePhatsEnabled && this.bluePhatNames.contains(attackerName)) {
 			return false;
 		}
@@ -2257,6 +2328,34 @@ public class ViruzFFABotScript extends Script
 		this.selfSufficientStartupDecided = true;
 		this.selfSufficientStartupDone = false;
 		this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
+	}
+
+	private void checkMithrilArrows() {
+		if (!Microbot.isLoggedIn()) return;
+		if (!isRangedWeaponEquipped()) return;
+		int arrows = mithrilArrowCount();
+		if (arrows >= LOW_MITHRIL_ARROW_THRESHOLD) return;
+		if (!isAtClanWars()) return;
+		DiscordWebhook2.sendMessage("@Viruz, mithril arrows are running low (" + arrows + ")");
+		this.status = "Restocking mithril arrows via self-sufficient startup";
+		this.log("Mithril arrows low (" + arrows + ") at Clan Wars - restocking and returning to Clan Wars");
+		this.selfSufficientStartup.reset();
+		this.selfSufficientStartup.beginAmmoRestock();
+		this.selfSufficientStartupDecided = true;
+		this.selfSufficientStartupDone = false;
+		this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
+	}
+
+	private int mithrilArrowCount() {
+		int count = Rs2Inventory.itemQuantity(MITHRIL_ARROW);
+		Rs2ItemModel equipped = Rs2Equipment.get(MITHRIL_ARROW_ID);
+		return equipped == null ? count : count + equipped.getQuantity();
+	}
+
+	private boolean isRangedWeaponEquipped() {
+		Rs2ItemModel weapon = Rs2Equipment.get(EquipmentInventorySlot.WEAPON);
+		return weapon != null && weapon.getName() != null
+				&& weapon.getName().toLowerCase(Locale.ROOT).contains("bow");
 	}
 
 	private boolean isUsingMagicAttackStyle() {
@@ -4529,11 +4628,12 @@ public class ViruzFFABotScript extends Script
 			removeBlockedNamesFromFile(this.filePath);
 			List<String> lines = readLines(path);
 
-			this.attackSet = lines.stream()
+			Set<String> loaded = lines.stream()
 					.map(String::trim)
 					.filter((name) -> !name.isEmpty())
 					.map(String::toLowerCase)
 					.collect(Collectors.toSet());
+			this.attackSet.addAll(loaded);
 		} catch (IOException var7) {
 			this.log("Error reading main user file: " + var7.getMessage());
 		}
@@ -4849,6 +4949,97 @@ public class ViruzFFABotScript extends Script
 		this.farmModeRequested = false;
 		this.restockModeRequested = false;
 		this.stopFarmModeRequested = true;
+	}
+
+	/** HUD "Add" button: queue a name so the script thread owns the nslist mutation. */
+	public void requestAddTargetFromHud(String name) {
+		if (name == null || name.trim().isEmpty()) return;
+		this.hudAddTargetRequest = name.trim();
+	}
+
+	/** HUD "Delete" button: queue a name so the script thread owns the nslist mutation. */
+	public void requestRemoveTargetFromHud(String name) {
+		if (name == null || name.trim().isEmpty()) return;
+		this.hudRemoveTargetRequest = name.trim();
+	}
+
+	public boolean isNameInNsList(String name) {
+		if (name == null) return false;
+		String lowerName = name.toLowerCase(Locale.ROOT).trim();
+		return !lowerName.isEmpty() && this.attackSet.contains(lowerName);
+	}
+
+	public int getNsListSize() {
+		return this.attackSet.size();
+	}
+
+	/** Nearby players for the HUD's players tab, nearest first. */
+	public List<NearbyPlayer> getNearbyPlayers(int maxDistance, int limit) {
+		List<NearbyPlayer> result = new ArrayList<>();
+		if (limit <= 0 || maxDistance < 0) return result;
+
+		WorldPoint me = Rs2Player.getWorldLocation();
+		if (me == null) return result;
+
+		return getPlayers(p -> p != null && p.getName() != null && !p.getName().isEmpty())
+				.map(p -> {
+					WorldPoint location = p.getWorldLocation();
+					int distance = location == null ? Integer.MAX_VALUE : me.distanceTo(location);
+					String name = p.getName().replace('\u00A0', ' ').trim();
+					return new NearbyPlayer(name, p.getCombatLevel(), distance);
+				})
+				.filter(p -> !p.name.isEmpty() && !"null".equalsIgnoreCase(p.name) && p.distance <= maxDistance)
+				.sorted(Comparator.comparingInt((NearbyPlayer p) -> p.distance).thenComparing(p -> p.name))
+				.limit(limit)
+				.collect(Collectors.toList());
+	}
+
+	private void applyHudTargetRequests() {
+		String add = this.hudAddTargetRequest;
+		if (add != null) {
+			this.hudAddTargetRequest = null;
+			this.addNameToList(add);
+		}
+		String remove = this.hudRemoveTargetRequest;
+		if (remove != null) {
+			this.hudRemoveTargetRequest = null;
+			this.removeNameFromList(remove);
+		}
+	}
+
+	private void removeNameFromList(String name) {
+		String lowerName = name.toLowerCase(Locale.ROOT).trim();
+		if (lowerName.isEmpty()) return;
+
+		boolean removed = this.attackSet.remove(lowerName);
+		this.targets.remove(lowerName);
+		this.miaSuspendedTargets.remove(lowerName);
+		this.aiAssistant.removeProfile(lowerName);
+		saveListToFile();
+		this.readMainUserFile();
+		this.loadList();
+
+		if (removed) {
+			this.status = "Removed " + name + " from nslist";
+			this.log("Removed " + name + " from nslist.txt (HUD)");
+			sendDiscordEmbed("🗑️ Deleted **" + name + "** from nslist.txt");
+		} else {
+			this.status = name + " is not in nslist";
+			this.log("HUD delete ignored, not in nslist: " + name);
+		}
+	}
+
+	/** Immutable HUD row for the nearby-players list. */
+	public static final class NearbyPlayer {
+		public final String name;
+		public final int combatLevel;
+		public final int distance;
+
+		NearbyPlayer(String name, int combatLevel, int distance) {
+			this.name = name;
+			this.combatLevel = combatLevel;
+			this.distance = distance;
+		}
 	}
 
 	private void reloadNsListNow() {
