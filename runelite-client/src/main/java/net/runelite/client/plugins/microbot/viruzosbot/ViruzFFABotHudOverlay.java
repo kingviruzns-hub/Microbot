@@ -32,14 +32,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Lightweight two-tab HUD.
- *
- * <p>Everything is painted directly with a handful of rectangles, one cached background blit and
- * plain strings, so there is no component tree, no progress-bar math and no per-frame image
- * scaling. Tab 1 shows session state and per-skill XP; tab 2 lists nearby players and lets the
- * user add/delete them from {@code nslist.txt}.
- */
 public class ViruzFFABotHudOverlay extends Overlay
 {
 	private static final Color ACCENT = new Color(255, 122, 26);
@@ -247,7 +239,6 @@ public class ViruzFFABotHudOverlay extends Overlay
 		mouseHooked = true;
 	}
 
-	/** Called from the plugin on shutdown so the input listener does not leak. */
 	public void dispose()
 	{
 		if (mouseHooked && Microbot.getMouseManager() != null)
@@ -311,10 +302,6 @@ public class ViruzFFABotHudOverlay extends Overlay
 		g.draw(PANEL_SHAPE);
 	}
 
-	/**
-	 * Bakes the semi-transparent logo, the readability tint and the rounded corner clip once.
-	 * Every frame then costs a single image blit instead of a composite + clip + fill.
-	 */
 	private BufferedImage composedBackground()
 	{
 		if (composedBg != null)
@@ -430,7 +417,7 @@ public class ViruzFFABotHudOverlay extends Overlay
 		g.drawString("RUNTIME", PAD, 190);
 		g.setFont(FONT_SMALL);
 		smallFm = g.getFontMetrics();
-		String runtime = script.playerStats != null ? script.playerStats.getRuntimeString() : "0:00:00";
+		String runtime = script.playerStats.getRuntimeString();
 		g.setColor(TEXT);
 		g.drawString(runtime, PANEL_WIDTH - PAD - smallFm.stringWidth(runtime), 190);
 
@@ -465,7 +452,7 @@ public class ViruzFFABotHudOverlay extends Overlay
 	private void drawAirTalismanSectionOrSession(Graphics2D g)
 	{
 		final SelfSufficientStartup startup = script.selfSufficientStartup;
-		if (startup == null || !startup.isFarmingAirTalismans())
+		if (!startup.isFarmingAirTalismans())
 		{
 			drawSessionSummary(g);
 			return;
@@ -514,9 +501,9 @@ public class ViruzFFABotHudOverlay extends Overlay
 
 		g.setFont(FONT_BODY);
 		g.setColor(TEXT);
-		int attacks = script.sessionTracker != null ? script.sessionTracker.getTotalAttacks() : 0;
-		double apm = script.sessionTracker != null ? script.sessionTracker.getAttacksPerMinute() : 0.0;
-		int reports = script.sessionTracker != null ? script.sessionTracker.getReportsFiled() : 0;
+		int attacks = script.sessionTracker.getTotalAttacks();
+		double apm = script.sessionTracker.getAttacksPerMinute();
+		int reports = script.sessionTracker.getReportsFiled();
 		String summary = attacks + " attacks · " + String.format(Locale.ROOT, "%.1f", apm)
 				+ "/min · " + reports + " reports";
 		g.drawString(truncate(g.getFontMetrics(), summary, CONTENT), PAD, 234);

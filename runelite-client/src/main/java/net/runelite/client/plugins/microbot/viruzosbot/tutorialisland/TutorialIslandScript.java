@@ -56,7 +56,6 @@ public class TutorialIslandScript extends Script
     private static final int CHARACTER_CREATION = 679;
     private static final int[] CHARACTER_CREATION_ARROWS = {13, 17, 21, 25, 29, 33, 37, 44, 48, 52, 56, 60};
     private static final int MIN_RANDOMIZATION_ROUNDS = 8;
-    // Values mirror net.runelite.api.gameval.ItemID for the tutorial-only items used below.
     private static final int RAW_SHRIMPS_2514 = 2514;
     private static final int BRONZE_SWORD = 1277;
     private static final int TIN_ORE = 438;
@@ -75,12 +74,15 @@ public class TutorialIslandScript extends Script
     private static final WorldArea RAT_PEN_AREA = new WorldArea(3102, 9515, 9, 8, 0);
     private static final WorldPoint RAT_PEN_INSIDE_TILE = new WorldPoint(3106, 9518, 0);
     private static final WorldPoint RAT_PEN_OUTSIDE_TILE = new WorldPoint(3112, 9518, 0);
-    // Just south of Vannaka, on the north side of the rat cage: the tutorial expects the
-    // ranged rat to be shot through the fence from outside the pen, not from inside it.
     private static final WorldPoint RANGE_STAND_TILE = new WorldPoint(3105, 9509, 0);
     private static final int RANGE_RAT_REACH = 7;
-    // Melee hits only land within a couple of tiles; the giant rat is fought from inside the pen.
-    private static final int MELEE_RAT_REACH = 3;
+    private static final int MELEE_ATTACK_REACH = 1;
+    private static final int MELEE_SEARCH_REACH = 20;
+    private static final int[] GIANT_RAT_IDS = {
+            NpcID.NEWBIEGIANTRAT,
+            NpcID.NEWBIEGIANTRAT2,
+            NpcID.NEWBIEGIANTRAT3
+    };
     private static final WorldPoint CHICKEN_STAND = new WorldPoint(3140, 3091, 0);
     private static final int CHICKEN_STAND_REACH = 2;
 
@@ -524,6 +526,48 @@ public class TutorialIslandScript extends Script
         return nearest;
     }
 
+    private Rs2NpcModel nearestGiantRat(int maxDistance)
+    {
+        WorldPoint playerLocation = Rs2Player.getWorldLocation();
+        if (playerLocation == null)
+        {
+            return null;
+        }
+
+        Rs2NpcModel nearest = null;
+        int nearestDistance = Integer.MAX_VALUE;
+        for (Rs2NpcModel npc : Microbot.getRs2NpcCache().query().withIds(GIANT_RAT_IDS).toList())
+        {
+            if (npc == null)
+            {
+                continue;
+            }
+            WorldPoint location = npc.getWorldLocation();
+            if (location == null)
+            {
+                continue;
+            }
+            int distance = location.distanceTo2D(playerLocation);
+            if (distance <= maxDistance && distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearest = npc;
+            }
+        }
+        return nearest;
+    }
+
+    private boolean isInteractingWithGiantRat()
+    {
+        Actor target = Rs2Player.getInteracting();
+        if (target == null)
+        {
+            return false;
+        }
+        String name = target.getName();
+        return "giant rat".equalsIgnoreCase(name);
+    }
+
     private boolean attackNpc(Rs2NpcModel npc, String action)
     {
         if (npc == null)
@@ -586,17 +630,17 @@ public class TutorialIslandScript extends Script
         return playerLocation != null && RAT_PEN_AREA.contains(playerLocation);
     }
 
-    private boolean ensureInRatPen()
+    private void ensureInRatPen()
     {
         if (isInRatPen())
         {
-            return true;
+            return;
         }
 
         WorldPoint playerLocation = Rs2Player.getWorldLocation();
         if (playerLocation == null)
         {
-            return false;
+            return;
         }
 
         WorldPoint gate = gatePos();
@@ -604,13 +648,14 @@ public class TutorialIslandScript extends Script
         {
             Rs2Walker.walkTo(gate, GATE_WALK_REACH);
             Rs2Player.waitForWalking();
-            return isInRatPen();
+            isInRatPen();
+            return;
         }
 
         openRatGate();
         Rs2Walker.walkTo(RAT_PEN_INSIDE_TILE, 1);
         Rs2Player.waitForWalking();
-        return isInRatPen();
+        isInRatPen();
     }
 
     private boolean exitRatPen()
@@ -670,10 +715,6 @@ public class TutorialIslandScript extends Script
         equipWoodenShieldIfNeeded();
     }
 
-    /**
-     * Makes sure the melee kit (bronze sword + wooden shield) is on the player before attacking.
-     * Safe to call every combat-guide tick: each step no-ops when the piece is already worn.
-     */
     private void ensureMeleeWeaponsWorn()
     {
         if (Rs2Equipment.isWearing(BRONZE_SWORD))
@@ -710,24 +751,20 @@ public class TutorialIslandScript extends Script
 
     private void meleeRat()
     {
-
-        if (!ensureInRatPen())
-        {
-            return;
-        }
-
-        // The melee giant rat is fought from inside the pen, with the bronze sword drawn.
-        // ensureMeleeWeaponsWorn no-ops when the kit is already equipped, so this is safe to run
-        // every combat-guide tick.
         ensureMeleeWeaponsWorn();
 
-        Actor target = Rs2Player.getInteracting();
-        if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
+        if (isInteractingWithGiantRat())
         {
             return;
         }
 
-        Rs2NpcModel targetNpc = pickNpc("Giant rat", MELEE_RAT_REACH);
+        if (!isInRatPen())
+        {
+            ensureInRatPen();
+            return;
+        }
+
+        Rs2NpcModel targetNpc = nearestGiantRat(MELEE_SEARCH_REACH);
         if (targetNpc == null)
         {
             return;
@@ -740,15 +777,19 @@ public class TutorialIslandScript extends Script
             return;
         }
 
-        if (playerLocation.distanceTo2D(npcLocation) > MELEE_RAT_REACH)
+        if (playerLocation.distanceTo2D(npcLocation) <= MELEE_ATTACK_REACH)
         {
-            // Melee needs to be adjacent to the rat; walk to it before swinging.
-            Rs2Walker.walkTo(npcLocation, 1);
-            Rs2Player.waitForWalking();
+            attackNpc(targetNpc, "Attack");
             return;
         }
 
-        attackNpc(targetNpc, "Attack");
+        // Melee cannot hit across the pen; walk adjacent, then swing on the next tick.
+        if (!Rs2Walker.walkTo(npcLocation, MELEE_ATTACK_REACH))
+        {
+            // The walker could not path to the rat's tile. Clicking Attack lets the game walk the
+            // player itself, which avoids idling when a single tile is briefly unpatchable.
+            attackNpc(targetNpc, "Attack");
+        }
     }
 
     private void rangeRat()
@@ -773,13 +814,12 @@ public class TutorialIslandScript extends Script
             Rs2Random.waitEx(600, 100);
         }
 
-        Actor target = Rs2Player.getInteracting();
-        if (target instanceof net.runelite.api.NPC && "giant rat".equalsIgnoreCase(target.getName()))
+        if (isInteractingWithGiantRat())
         {
             return;
         }
 
-        if (attackNpc(pickNpc("Giant rat", RANGE_RAT_REACH), "Attack"))
+        if (attackNpc(nearestGiantRat(RANGE_RAT_REACH), "Attack"))
         {
             return;
         }

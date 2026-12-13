@@ -698,16 +698,9 @@ public class ViruzFFABotScript extends Script
 
 	private void log(String message) { log.info(message); }
 	private WorldPoint getLocalPlayerLocation() {
-		// Rs2Player.getWorldLocation() reads a per-tick cache (rs2PlayerStateCache) and uses a
-		// non-throwing client-thread hop. ActorModel.getWorldLocation() instead uses
-		// ClientThread.invoke(), which throws "Timed out waiting for client thread" whenever the
-		// client thread is busy (death screen, region rebuild, GC pause).
 		return Rs2Player.getWorldLocation();
 	}
-	// A frozen client thread cannot run invoke() tasks, and every blocking hop then stalls the
-	// script thread until the 10s timeout. Skip whole ticks while the game tick is not advancing
-	// so the script never queues client-thread work behind a frozen client.
-	private static final long CLIENT_STALL_TIMEOUT_MS = 3000L;
+	private static final long CLIENT_STALL_TIMEOUT_MS = 8000L;
 	private int lastSeenClientTick = -1;
 	private long lastClientTickAdvanceMs = 0L;
 	private long lastClientStallLogMs = 0L;
@@ -780,8 +773,6 @@ public class ViruzFFABotScript extends Script
 					sessionInitialized.set(true);
 				}
 				if (!Microbot.isLoggedIn()) return;
-				// Do this before super.run(): the base guard itself hops to the client thread for
-				// run energy and would otherwise burn the full 10s timeout during a client freeze.
 				if (clientThreadStalled()) return;
 				if (!super.run()) return;
 				this.skillXpTracker.poll();
@@ -2244,7 +2235,7 @@ public class ViruzFFABotScript extends Script
 		double bestDistance = Double.MAX_VALUE;
 		try {
 			for (Rs2PlayerModel p : getPlayers(Objects::nonNull).collect(Collectors.toList())) {
-				if (p == null || !playerExists(p)) continue;
+				if (!playerExists(p)) continue;
 				String name = p.getName();
 				if (name == null) continue;
 				String key = name.toLowerCase(Locale.ROOT).trim();
@@ -4985,7 +4976,7 @@ public class ViruzFFABotScript extends Script
 				.map(p -> {
 					WorldPoint location = p.getWorldLocation();
 					int distance = location == null ? Integer.MAX_VALUE : me.distanceTo(location);
-					String name = p.getName().replace('\u00A0', ' ').trim();
+					String name = Objects.requireNonNull(p.getName()).replace('\u00A0', ' ').trim();
 					return new NearbyPlayer(name, p.getCombatLevel(), distance);
 				})
 				.filter(p -> !p.name.isEmpty() && !"null".equalsIgnoreCase(p.name) && p.distance <= maxDistance)
