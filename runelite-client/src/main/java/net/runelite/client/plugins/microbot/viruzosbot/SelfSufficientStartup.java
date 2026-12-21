@@ -217,7 +217,7 @@ public class SelfSufficientStartup {
 
     private static final int MAGE_DEFENCE_TARGET = 30;
 
-    private static final int TOTAL_LEVEL_TARGET = 100;
+    public static final int TOTAL_LEVEL_TARGET = 100;
 
     private static final int WATER_STRIKE_MAGIC_LEVEL = 5;
 
@@ -1095,26 +1095,18 @@ public class SelfSufficientStartup {
 
     private boolean isHeadGearSatisfied() {
         if (shouldUseBluePartyhat()) {
-            return Rs2Equipment.isWearing(BLUE_PARTYHAT_ID);
+            return !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID);
         }
         if (isRanged()) {
-            return wantsCoif() ? Rs2Equipment.isWearing(COIF_ID) : Rs2Equipment.isWearing(LEATHER_COWL_ID);
+            return wantsCoif() ? !Rs2Equipment.isWearing(COIF_ID) : !Rs2Equipment.isWearing(LEATHER_COWL_ID);
         }
-        return Rs2Equipment.isWearing(MAGE_HEAD_ID);
+        return !Rs2Equipment.isWearing(MAGE_HEAD_ID);
     }
 
     private boolean allGearEquipped() {
         return missingGearNames().isEmpty();
     }
 
-    /**
-     * Ranged account already set up for the Clan Wars FFA loop: required/optional gear is worn
-     * and there are plenty of mithril arrows carried or equipped, so startup can be skipped
-     * without a bank trip.
-     *
-     * @param atClanWars caller-supplied check, so the instanced FFA arena (y &gt; 4000, which
-     *                   {@link #isAtClanWarsArea()} does not cover) also counts as Clan Wars.
-     */
     public boolean isClanWarsFfaReady(boolean atClanWars) {
         return isRanged()
                 && atClanWars
@@ -1122,10 +1114,6 @@ public class SelfSufficientStartup {
                 && mithrilArrows() > CLAN_WARS_FFA_MITHRIL_ARROW_THRESHOLD;
     }
 
-    /**
-     * Called when startup is skipped at Clan Wars: the FFA loop only fires arrows from the ammo
-     * slot, so move a stack out of the inventory before handing over.
-     */
     public void equipFfaAmmoIfNeeded() {
         if (!isRanged() || Rs2Equipment.isWearing(MITHRIL_ARROW_ID))
             return;
@@ -1154,9 +1142,6 @@ public class SelfSufficientStartup {
         if (isRanged()) {
             if (!Rs2Equipment.isWearing(wantBowId()))
                 missing.add(gearNameForId(wantBowId()));
-            // Count an already-worn upgrade as satisfying the kit: without this a ready account at
-            // Clan Wars (restock == false) would look like it still needs a leather body/chaps
-            // even though it is wearing the adamant chainbody / green d'hide upgrade.
             boolean adamantChainbody = equipAdamantChainbody()
                     || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID);
             boolean greenDhideChaps = equipGreenDhideChaps()
@@ -1183,7 +1168,7 @@ public class SelfSufficientStartup {
                 missing.add(GREEN_DHIDE_CHAPS_NAME);
             if (greenDhideVambraces && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
                 missing.add(GREEN_DHIDE_VAMBRACES_NAME);
-            if (!isHeadGearSatisfied())
+            if (isHeadGearSatisfied())
                 missing.add(currentHeadGearName());
             return missing;
         }
@@ -1193,7 +1178,7 @@ public class SelfSufficientStartup {
             if (!Rs2Equipment.isWearing(name))
                 missing.add(name);
         }
-        if (!isHeadGearSatisfied())
+        if (isHeadGearSatisfied())
             missing.add(currentHeadGearName());
         return missing;
     }
@@ -2405,8 +2390,6 @@ public class SelfSufficientStartup {
     }
 
     private void doEquipGear() {
-        // Never withdraw again while equipping: withdrawTrainingKit() deposits equipment first, so
-        // re-entering the bank mid-equip would strip the gear we just put on and restart the cycle.
         if (this.equipGearWithdrawn) {
             if (equipTrainingKitStep())
                 return;
@@ -2463,7 +2446,6 @@ public class SelfSufficientStartup {
             return;
         }
         if (isRanged() && !hasTrainingSupplies()) {
-            // Mid-FFA restocks must come back to Clan Wars, not to the training spot.
             boolean backToClanWars = returnToClanWars || isAtClanWarsArea();
             log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking {}", backToClanWars ? "then returning to Clan Wars" : "for training");
             beginRestock(!backToClanWars);
@@ -2740,6 +2722,18 @@ public class SelfSufficientStartup {
         if (isRanged())
             return rangedLvl() < RANGED_TARGET || defenceLvl() < defenceTarget();
         return magicLvl() < MAGIC_TARGET || defenceLvl() < defenceTarget();
+    }
+
+    public boolean hasMinimumFfaCombatLevels() {
+        boolean mageReady = magicLvl() >= MAGIC_TARGET && defenceLvl() >= MAGE_DEFENCE_TARGET;
+        boolean rangedReady = rangedLvl() >= RANGED_TARGET && defenceLvl() >= RANGED_DEFENCE_TARGET;
+        return mageReady || rangedReady;
+    }
+
+    public boolean isClanWarsFfaLevelReady(boolean atClanWars) {
+        return atClanWars
+                && totalLevel() > TOTAL_LEVEL_TARGET
+                && hasMinimumFfaCombatLevels();
     }
 
     private int totalLevel() {

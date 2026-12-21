@@ -80,7 +80,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.55";
+	static final String VERSION = "1.0.57";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -150,8 +150,8 @@ public class ViruzFFABotScript extends Script
 	private static final int MAX_FAILS = 10;
 	private static final double MAX_TARGET_DISTANCE = 15.0;
 	private static final long POST_WALK_ATTACK_WINDOW_MS = 5000L;
-	private static final int POST_WALK_ATTACK_SLEEP_MIN_MS = 50;
-	private static final int POST_WALK_ATTACK_SLEEP_MAX_MS = 200;
+	private static final int POST_WALK_ATTACK_SLEEP_MIN_MS = 25;
+	private static final int POST_WALK_ATTACK_SLEEP_MAX_MS = 90;
 	private static final String RUNE_ARROW = "Rune arrow";
 	private static final String ADAMANT_ARROW = "Adamant arrow";
 	private static final String MITHRIL_ARROW = "Mithril arrow";
@@ -801,7 +801,7 @@ public class ViruzFFABotScript extends Script
 				}
 				log.info("Error in main loop: {}", ex.getMessage());
 			}
-		}, 0, 600, TimeUnit.MILLISECONDS);
+		}, 0, 300, TimeUnit.MILLISECONDS);
 		return true;
 	}
 
@@ -1002,8 +1002,6 @@ public class ViruzFFABotScript extends Script
 				queueFeroxTeleportIfNeeded();
 				return false;
 			}
-			// A ranged account already standing at Clan Wars with its gear on and plenty of
-			// mithril arrows does not need the startup bank check at all.
 			if (isRangedWeaponEquipped()) {
 				this.selfSufficientStartup.setTrainingStyle(SelfSufficientStartup.TrainingStyle.RANGED);
 				if (this.selfSufficientStartup.isClanWarsFfaReady(isAtClanWars())) {
@@ -1016,6 +1014,17 @@ public class ViruzFFABotScript extends Script
 					queueFeroxTeleportIfNeeded();
 					return false;
 				}
+			}
+			if (this.selfSufficientStartup.isClanWarsFfaLevelReady(isAtClanWars())) {
+				if (isRangedWeaponEquipped()) {
+					this.selfSufficientStartup.equipFfaAmmoIfNeeded();
+				}
+				this.selfSufficientStartupDone = true;
+				this.status = "Clan Wars FFA ready - starting the FFA loop";
+				this.log("At Clan Wars with more than " + SelfSufficientStartup.TOTAL_LEVEL_TARGET
+						+ " total level and required Magic/Ranged/Defence levels - skipping self-sufficient startup");
+				queueFeroxTeleportIfNeeded();
+				return false;
 			}
 			this.log("Skip criteria not met (melee gear owned needs Attack/Strength/Defence "
 					+ SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD
@@ -1147,9 +1156,10 @@ public class ViruzFFABotScript extends Script
 			this.onAction();
 
 			final boolean inSafeZone = this.handleSafeZoneEscape(localPlayer);
+			final boolean inFfaArena = this.IN_FFA.contains(localTile) && !inSafeZone;
 
 			if (this.isDistracted() && !isPlayerInCombat(localPlayer) && this.isAtDesignatedArea(localPlayer)) {
-				this.handleDistraction();
+				this.handleDistraction(inFfaArena);
 			}
 
 			if (this.shouldLookAround() && !isPlayerInCombat(localPlayer) && this.isAtDesignatedArea(localPlayer)) {
@@ -1193,8 +1203,6 @@ public class ViruzFFABotScript extends Script
 			}
 			if (now >= this.nextAntiBanAtMs && !isPlayerInCombat(localPlayer) && !this.AT_LOBBY.contains(localTile) && this.isAtDesignatedArea(localPlayer) && !inSafeZone) {
 				this.performAntiban();
-				long fatiguePenalty = (long) (this.getFatigueFactor(now - sessionStartMs) * 500L);
-				this.nextAntiBanAtMs = now + Rs2Random.between((int) ANTIBAN_MIN_INTERVAL_MS, (int) ANTIBAN_MAX_INTERVAL_MS) + fatiguePenalty;
 			}
 			this.checkHalfHourlyArrows();
 			if (!this.AT_LOBBY.contains(localTile)) {
@@ -1248,9 +1256,13 @@ public class ViruzFFABotScript extends Script
 				checkMithrilArrows();
 				nextMithrilArrowCheckMs = now + MITHRIL_ARROW_CHECK_INTERVAL_MS;
 			}
-			int delay = (int) Math.max(100, Rs2Random.between(250, 500) * (1.0 - aiAssistant.getPlayerProfiles().size() * 0.001));
-			delay = Math.min(delay, 600);
-			this.sleepWithFatigue(delay, delay);
+			if (inFfaArena && this.attackEnabled) {
+				this.sleepCombat(40, 120);
+			} else {
+				int delay = (int) Math.max(100, Rs2Random.between(250, 500) * (1.0 - aiAssistant.getPlayerProfiles().size() * 0.001));
+				delay = Math.min(delay, 600);
+				this.sleepWithFatigue(delay, delay);
+			}
 		} catch (Throwable ex) {
 			if (ex instanceof InterruptedException || (ex.getCause() instanceof InterruptedException)) {
 				Thread.currentThread().interrupt();
@@ -1270,10 +1282,10 @@ public class ViruzFFABotScript extends Script
 	private void initializeAreaMap() {
 		this.areaMap.put("Portal", new WorldArea(3323, 4760, 10, 6, 0));
 		this.areaMap.put("Middle", new WorldArea(3324, 4770, 10, 7, 0));
-		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 5, 2, 0));
-		this.areaMap.put("Lava single", new WorldArea(3313, 4797, 6, 3, 0));
-		this.areaMap.put("Pond single", new WorldArea(3343, 4797, 9, 3, 0));
-		this.areaMap.put("Hills", new WorldArea(3325, 4805, 10, 12, 0));
+		this.areaMap.put("Hills single", new WorldArea(3328, 4797, 4, 2, 0));
+		this.areaMap.put("Lava single", new WorldArea(3313, 4797, 6, 2, 0));
+		this.areaMap.put("Pond single", new WorldArea(3343, 4797, 9, 2, 0));
+		this.areaMap.put("Hills", new WorldArea(3325, 4805, 10, 10, 0));
 		this.areaMap.put("Pond", new WorldArea(3346, 4800, 7, 16, 0));
 		this.areaMap.put("Lava", new WorldArea(3313, 4800, 6, 16, 0));
 	}
@@ -1471,7 +1483,7 @@ public class ViruzFFABotScript extends Script
 				if (combatEndNow >= postCombatPauseUntilMs) {
 					sessionTracker.recordCombatEnd();
 					postCombatPauseUntilMs = 0L;
-					if (Rs2Random.between(0, 100) < 25) {
+					if (Rs2Random.between(0, 100) < 25 && !this.hasAttackableTargetNow(localPlayer)) {
 						this.postCombatGlance();
 					}
 				}
@@ -1492,9 +1504,9 @@ public class ViruzFFABotScript extends Script
 				if (justArrived) {
 					scanDelay = Rs2Random.between(POST_WALK_ATTACK_SLEEP_MIN_MS, POST_WALK_ATTACK_SLEEP_MAX_MS);
 				} else {
-					scanDelay = (int) (Rs2Random.between(50, 250) * (1.0 + fatigueF * 0.05));
+					scanDelay = (int) (Rs2Random.between(25, 110) * (1.0 + Math.min(fatigueF * 0.01, 0.2)));
 				}
-				this.sleepWithFatigue(scanDelay, scanDelay + Rs2Random.between(20, 80));
+				this.sleepCombat(scanDelay, scanDelay + 25);
 				if (!isPlayerInCombat(localPlayer)) {
 					sessionTracker.recordScan();
 					this.attackingPlayer();
@@ -1525,7 +1537,7 @@ public class ViruzFFABotScript extends Script
 					net.runelite.api.Point clickPoint = Rs2UiHelper.getClickingPoint(clickbox, true);
 					naturalMouseMovement(clickPoint.getX(), clickPoint.getY());
 				}
-				this.sleepWithFatigue(50, 150);
+				this.sleepCombat(40, 110);
 				if (rightClickInteract(attacker)) {
 					this.log("Attacking " + attacker.getName() + " (attacking a BluePhat)");
 					sendDiscordEmbed("Protecting BluePhat - attacking " + attacker.getName());
@@ -1725,7 +1737,10 @@ public class ViruzFFABotScript extends Script
 
 	private int getHumanReactionTime(HumanBehavior.ReactionContext context) { return humanBehavior.getHumanReactionTime(context); }
 
-	private void onAction() { humanBehavior.onAction(); }
+	private void onAction() {
+		humanBehavior.onAction();
+		++this.actionsSinceBreak;
+	}
 
 	private boolean simulateHumanError() { return humanBehavior.simulateHumanError(0.02); }
 
@@ -1735,7 +1750,7 @@ public class ViruzFFABotScript extends Script
 
 	private boolean isDistracted() { return humanBehavior.isDistracted(); }
 
-	private void handleDistraction() { humanBehavior.handleDistraction(); }
+	private void handleDistraction(boolean combatArea) { humanBehavior.handleDistraction(combatArea); }
 
 	private boolean shouldLookAround() { return humanBehavior.shouldLookAround(); }
 
@@ -1888,7 +1903,7 @@ public class ViruzFFABotScript extends Script
 
 			List<Rs2PlayerModel> candidateModels = getPlayers(p ->
 					this.isTargetValid(p, localPlayer, localName, localTile, localInSafeZone)
-							&& !isTargetOnCooldown(p.getName()))
+							&& isTargetOnCooldown(p.getName()))
 					.collect(Collectors.toList());
 			List<Player> candidates = new ArrayList<>(candidateModels);
 
@@ -1916,10 +1931,14 @@ public class ViruzFFABotScript extends Script
 			}
 
 			if (target == null) {
-				this.status = "No valid targets found";
+				boolean waitingOnInCombat = hasWaitingInCombatTarget(localPlayer, localName, localTile);
+				this.status = waitingOnInCombat
+						? "Waiting for in-combat target to finish"
+						: "No valid targets found";
 				long fatigueR = now - fatigueStart;
 				double fatigueF = this.getFatigueFactor(fatigueR);
-				long cooldown = (long) (Rs2Random.between(5000, 15000) * (1.0 + fatigueF * 0.08));
+				long cooldown = Rs2Random.between(200, 450);
+				cooldown = (long) (cooldown * (1.0 + Math.min(fatigueF * 0.01, 0.2)));
 				this.noValidTargetCooldownUntilMs = now + cooldown;
 				return;
 			}
@@ -1983,49 +2002,19 @@ public class ViruzFFABotScript extends Script
 
 			long fatigueRuntime2 = now - fatigueStart;
 			double fatigueFactor2 = this.getFatigueFactor(fatigueRuntime2);
-			long hesitationMs = aiAssistant.calculateHumanReactionDelay(fatigueFactor2, true);
-			if (hesitationMs > 30) {
-				this.sleepWithFatigue((int) Math.min(hesitationMs, 150), (int) Math.min(hesitationMs + 60, 250));
-			}
-
-			if (aiAssistant.shouldMakeHumanMistake(fatigueFactor2, lastMistakeMs, MISTAKE_COOLDOWN_MS)) {
-				this.lastMistakeMs = now;
-				this.status = "Hesitating...";
-				this.sleepWithFatigue(80, 250);
+			long reactionMs = aiAssistant.calculateHumanReactionDelay(fatigueFactor2, true);
+			if (reactionMs > 30) {
+				this.sleepCombat((int) Math.min(reactionMs, 140), (int) Math.min(reactionMs + 50, 220));
 			}
 
 			if (this.shouldHesitate()) {
 				this.status = "Hesitating...";
 				int hesitation = this.addHesitationDelay();
-				this.sleepWithFatigue(Math.min(hesitation / 2, 400), hesitation);
+				this.sleepCombat(Math.min(hesitation / 2, 220), Math.min(hesitation, 450));
 			}
-
-			if (ThreadLocalRandom.current().nextDouble() < 0.01 + fatigueFactor2 * 0.001) {
-				this.status = "Second glance";
-				Point tp = getClickablePoint(target);
-				if (tp != null) {
-					naturalMouseMovement(tp.x, tp.y);
-					this.sleepWithFatigue(100, 250);
-				}
-			}
-
-			occasionalMisclick(fatigueFactor2 * 0.5);
 
 			long attackReaction = getNaturalAttackDelay();
-			this.sleepWithFatigue((int) attackReaction, (int) (attackReaction + 80));
-
-			if (ThreadLocalRandom.current().nextDouble() < 0.04 + fatigueFactor2 * 0.0015) {
-				Point tp = getClickablePoint(target);
-				if (tp != null) {
-					int overshootX = tp.x + Rs2Random.between(-25, 25);
-					int overshootY = tp.y + Rs2Random.between(-15, 15);
-					naturalMouseMovement(
-							Math.max(0, Math.min(765, overshootX)),
-							Math.max(0, Math.min(503, overshootY))
-					);
-					this.sleepWithFatigue(80, 250);
-				}
-			}
+			this.sleepCombat((int) attackReaction, (int) (attackReaction + 50));
 
 			if (!this.isTargetAttackableNow(target, localName, localInSafeZone)) {
 				this.status = "Target entered safe zone or is already fighting - scanning for next target";
@@ -2044,7 +2033,7 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 			boolean attacked = interacted && !targetName.isEmpty()
-					&& Global.sleepUntil(() -> !notInteractingWith(targetName), 1500);
+					&& Global.sleepUntil(() -> !notInteractingWith(targetName), 1200);
 			if (attacked) {
 				this.status = "Attacking " + target.getName();
 				this.log(this.status);
@@ -2055,7 +2044,7 @@ public class ViruzFFABotScript extends Script
 				recordMiaEngagement(target.getName(), target, localPlayer, System.currentTimeMillis());
 				int timeout = Rs2Random.between(1200, 3000);
 				for (int elapsed = 0; !isPlayerInCombat(localPlayer) && elapsed < timeout; elapsed += Rs2Random.between(50, 150)) {
-					this.sleepWithFatigue(20, 50);
+					this.sleepCombat(20, 45);
 				}
 				Actor interacting = getInteractingWithMe();
 				boolean foughtBack = interacting instanceof Player
@@ -2091,15 +2080,15 @@ public class ViruzFFABotScript extends Script
 			int nextYaw = this.normalizeYaw(getCameraYawDegrees() + (int) (yawDiff * progress) + Rs2Random.between(-2, 2));
 			int nextPitch = Math.max(128, Math.min(383, Rs2Camera.getPitch() + (int) (pitchDiff * progress) + Rs2Random.between(-2, 2)));
 			rotateCameraTo(nextYaw, nextPitch);
-			this.sleepWithFatigue(40, 120);
+			this.sleepCombat(35, 100);
 		}
 		rotateCameraTo(desiredYaw, desiredPitch);
-		this.sleepWithFatigue(30, 100);
+		this.sleepCombat(25, 80);
 		if (isPlayerOnScreen(target)) return true;
 		int[] corrections = {10, -10, 20, -20};
 		for (int correction : corrections) {
 			rotateCameraTo(this.normalizeYaw(desiredYaw + correction), desiredPitch);
-			this.sleepWithFatigue(25, 70);
+			this.sleepCombat(20, 55);
 			if (isPlayerOnScreen(target)) return true;
 		}
 		return false;
@@ -2195,31 +2184,31 @@ public class ViruzFFABotScript extends Script
 	private boolean rightClickInteract(Actor target) {
 		if (target == null) return false;
 		if (this.microMissclick()) {
-			this.sleepWithFatigue(100, 400);
+			this.sleepCombat(70, 180);
 			return false;
 		}
 		long fatigueR = System.currentTimeMillis() - fatigueStart;
 		double fatigueF = this.getFatigueFactor(fatigueR);
-			occasionalMisclick(fatigueF * 0.5);
+		occasionalMisclick(fatigueF * 0.5);
 		Point clickPoint = getClickablePoint(target);
 		if (clickPoint == null) return false;
 		clickPoint = applyNaturalClickVariation(clickPoint);
 
-		if (ThreadLocalRandom.current().nextDouble() < 0.025 + fatigueF * 0.0015) {
+		if (ThreadLocalRandom.current().nextDouble() < 0.015 + fatigueF * 0.001) {
 			int overshootX = clickPoint.x + Rs2Random.between(-20, 20);
 			int overshootY = clickPoint.y + Rs2Random.between(-12, 12);
 			naturalMouseMovement(
 					Math.max(0, Math.min(765, overshootX)),
 					Math.max(0, Math.min(503, overshootY))
 			);
-			this.sleepWithFatigue(60, 180);
+			this.sleepCombat(35, 110);
 		}
 
 		naturalMouseMovement(clickPoint.x, clickPoint.y);
-		this.sleepWithFatigue(30, 120);
+		this.sleepCombat(20, 75);
 
-		if (ThreadLocalRandom.current().nextDouble() < 0.02 + fatigueF * 0.001) {
-			Global.sleep(Rs2Random.between(50, 200));
+		if (ThreadLocalRandom.current().nextDouble() < 0.015 + fatigueF * 0.001) {
+			this.sleepCombat(40, 130);
 		}
 
 		Rs2PlayerModel rpm = (target instanceof Rs2PlayerModel) ? (Rs2PlayerModel) target : new Rs2PlayerModel((Player) target);
@@ -2897,6 +2886,14 @@ public class ViruzFFABotScript extends Script
 								  String localName,
 								  WorldPoint localTile,
 								  boolean localInSafeZone) {
+		return this.isEligibleListedTarget(player, localPlayer, localName, localTile)
+				&& this.isTargetAttackableNow(player, localName, localInSafeZone);
+	}
+
+	private boolean isEligibleListedTarget(Rs2PlayerModel player,
+										   Rs2PlayerModel localPlayer,
+										   String localName,
+										   WorldPoint localTile) {
 		if (!playerExists(player) || !playerExists(localPlayer) || localTile == null) {
 			return false;
 		}
@@ -2905,26 +2902,26 @@ public class ViruzFFABotScript extends Script
 			return false;
 		}
 		String playerName = rawName.toLowerCase(Locale.ROOT).trim();
-		if (playerName.isEmpty()) {
+		if (playerName.isEmpty() || playerName.equals(localName)) {
 			return false;
 		}
-		boolean isDifferentPlayer = !playerName.equals(localName);
-		boolean isMatch = this.attackSet.contains(playerName);
-		boolean isNotMiaSuspended = !isMiaSuspended(playerName);
-		boolean isNotBluePhat = !this.bluePhatNames.contains(playerName);
-		boolean isNotClanMember = !this.clanMembers.contains(playerName);
-		boolean isNotLureBot = !isLureBot(playerName);
-		boolean isNotStaffOfAirOnly = !isStaffOfAirOnly(player);
-		boolean isWithinMaxDistance = distanceBetween(localPlayer, player) <= MAX_TARGET_DISTANCE;
-		return isMatch
-				&& isDifferentPlayer
-				&& isNotMiaSuspended
-				&& isNotBluePhat
-				&& isNotClanMember
-				&& isNotLureBot
-				&& isNotStaffOfAirOnly
-				&& isWithinMaxDistance
-				&& this.isTargetAttackableNow(player, localName, localInSafeZone);
+		return this.attackSet.contains(playerName)
+				&& !isMiaSuspended(playerName)
+				&& !this.bluePhatNames.contains(playerName)
+				&& !this.clanMembers.contains(playerName)
+				&& !isLureBot(playerName)
+				&& !isStaffOfAirOnly(player)
+				&& distanceBetween(localPlayer, player) <= MAX_TARGET_DISTANCE;
+	}
+
+	private boolean hasWaitingInCombatTarget(Rs2PlayerModel localPlayer, String localName, WorldPoint localTile) {
+		return getPlayers(p -> {
+			if (!this.isEligibleListedTarget(p, localPlayer, localName, localTile) || !isPlayerInCombat(p)) {
+				return false;
+			}
+			WorldPoint tile = p.getWorldLocation();
+			return tile != null && this.IN_FFA.contains(tile) && !this.SAFE_ZONE.contains(tile);
+		}).anyMatch(p -> true);
 	}
 
 	private boolean isTargetAttackableNow(Rs2PlayerModel target, String localName, boolean localInSafeZone) {
@@ -2948,13 +2945,13 @@ public class ViruzFFABotScript extends Script
 		if (interactingWithLocal) {
 			return true;
 		}
-        return !isPlayerInCombat(target) || this.AT_MULTI.contains(targetTile);
-    }
+		return !isPlayerInCombat(target);
+	}
 
 	private boolean isTargetOnCooldown(String targetName) {
-		if (targetName == null) return false;
+		if (targetName == null) return true;
 		Long until = targetCooldownUntilMs.get(targetName.toLowerCase(Locale.ROOT).trim());
-		return until != null && System.currentTimeMillis() < until;
+		return until == null || System.currentTimeMillis() >= until;
 	}
 
 	private void recordTargetCooldown(String targetName) {
@@ -3015,7 +3012,7 @@ public class ViruzFFABotScript extends Script
 		Rs2PlayerModel localPlayer = Rs2Player.getLocalPlayer();
 		if (localPlayer == null) return;
 		Actor interactingChar = getInteractingWithMe();
-		this.sleepWithFatigue(250, 1500);
+		this.sleepCombat(80, 220);
 		if (isPlayerInCombat(localPlayer) && interactingChar instanceof Player) {
 			Rs2PlayerModel opponent = new Rs2PlayerModel((Player) interactingChar);
 			if (opponent.getName() == null) return;
@@ -3125,7 +3122,7 @@ public class ViruzFFABotScript extends Script
 			Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MAGIC, true);
 			sessionTracker.recordPrayerSwitch();
 			sessionTracker.recordCorrectPrayer();
-			this.sleepWithFatigue(250, 1500);
+			this.sleepCombat(60, 170);
 		}
 	}
 
@@ -3140,7 +3137,7 @@ public class ViruzFFABotScript extends Script
 			Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MELEE, true);
 			sessionTracker.recordPrayerSwitch();
 			sessionTracker.recordCorrectPrayer();
-			this.sleepWithFatigue(250, 1500);
+			this.sleepCombat(60, 170);
 		}
 	}
 
@@ -3154,7 +3151,7 @@ public class ViruzFFABotScript extends Script
 			Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MELEE, false);
 			Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_RANGE, true);
 			sessionTracker.recordPrayerSwitch();
-			this.sleepWithFatigue(250, 1500);
+			this.sleepCombat(60, 170);
 		}
 	}
 
@@ -3166,7 +3163,7 @@ public class ViruzFFABotScript extends Script
 			Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MAGIC, true);
 			sessionTracker.recordPrayerSwitch();
 			sessionTracker.recordCorrectPrayer();
-			this.sleepWithFatigue(250, 1500);
+			this.sleepCombat(60, 170);
 		}
 	}
 
@@ -3178,7 +3175,7 @@ public class ViruzFFABotScript extends Script
 			this.log(this.status);
 			sessionTracker.recordPrayerSwitch();
 			sessionTracker.recordCorrectPrayer();
-			this.sleepWithFatigue(250, 1500);
+			this.sleepCombat(60, 170);
 		}
 	}
 
@@ -3190,7 +3187,7 @@ public class ViruzFFABotScript extends Script
 			this.log(this.status);
 			sessionTracker.recordPrayerSwitch();
 			sessionTracker.recordCorrectPrayer();
-			this.sleepWithFatigue(250, 1500);
+			this.sleepCombat(60, 170);
 		}
 	}
 
@@ -3207,9 +3204,9 @@ public class ViruzFFABotScript extends Script
 			Rs2PrayerEnum mistaken = ThreadLocalRandom.current().nextBoolean() ? alt1 : alt2;
 			if (mistaken != correct) {
 				Rs2Prayer.toggle(mistaken, true);
-				this.sleepWithFatigue(200, 800);
+				this.sleepCombat(120, 350);
 				Rs2Prayer.toggle(mistaken, false);
-				this.sleepWithFatigue(100, 400);
+				this.sleepCombat(60, 180);
 			}
 		}
 	}
@@ -3325,11 +3322,11 @@ public class ViruzFFABotScript extends Script
 
 	private void waiting() {
 		this.status = "Waiting";
-		if (Rs2Random.between(0, 100) < 6) {
+		if (!this.isAttacking() && !this.isInActiveFfaArena() && Rs2Random.between(0, 100) < 6) {
 			this.performAntiban();
 		}
 		if (this.isDistracted()) {
-			this.handleDistraction();
+			this.handleDistraction(this.isInActiveFfaArena());
 		}
 		this.sleepWithFatigue(1000, 2500);
 	}
@@ -3483,12 +3480,36 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private void performAntiban() {
+		long now = System.currentTimeMillis();
+		if (now < this.nextAntiBanAtMs) {
+			return;
+		}
 		try {
 			this.onAction();
+			long runtime = now - fatigueStart;
+			double fatigueF = this.getFatigueFactor(runtime);
+			long fatiguePenalty = (long) (fatigueF * 500L);
+			this.nextAntiBanAtMs = now
+					+ Rs2Random.between((int) ANTIBAN_MIN_INTERVAL_MS, (int) ANTIBAN_MAX_INTERVAL_MS)
+					+ fatiguePenalty;
+
+			Rs2PlayerModel localPlayer = Rs2Player.getLocalPlayer();
+			WorldPoint tile = localPlayer == null ? null : localPlayer.getWorldLocation();
+			boolean inFfaArena = tile != null && this.IN_FFA.contains(tile) && !this.SAFE_ZONE.contains(tile);
+			if (inFfaArena || isPlayerInCombat(localPlayer)) {
+				this.performShortAntiBan();
+				return;
+			}
+
 			if (this.simulateHumanError()) {
-				this.status = "Mistake...";
-				Microbot.naturalMouse.moveOffScreen();
-				Global.sleep(1000 + ThreadLocalRandom.current().nextInt(3000));
+				this.status = "Brief glance";
+				Point cur = Microbot.getMouse().getMousePosition();
+				if (cur != null) {
+					naturalMouseMovement(
+							Math.max(0, Math.min(765, cur.x + Rs2Random.between(-120, 120))),
+							Math.max(0, Math.min(503, cur.y + Rs2Random.between(-80, 80))));
+				}
+				this.sleepWithFatigue(350, 900);
 				return;
 			}
 			int fatigueVariance = this.getCurrentFatigueLevel();
@@ -3497,8 +3518,6 @@ public class ViruzFFABotScript extends Script
 				return;
 			}
 
-			long runtime = System.currentTimeMillis() - fatigueStart;
-			double fatigueF = this.getFatigueFactor(runtime);
 			double contextualChance = fatigueF > 8.0 ? 0.50 : fatigueF > 4.0 ? 0.35 : 0.25;
 			if (ThreadLocalRandom.current().nextDouble() < contextualChance) {
 				HumanBehavior.AntiBanSuggestion suggestion = getContextualAntiBanAction(fatigueF);
@@ -3535,6 +3554,48 @@ public class ViruzFFABotScript extends Script
 			}
 		} catch (RuntimeException ex) {
 			this.log("Antiban interrupted: " + ex.getMessage());
+		}
+	}
+
+	private void performShortAntiBan() {
+		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
+		if (isPlayerInCombat(local)) {
+			return;
+		}
+		int roll = Rs2Random.between(1, 101);
+		if (roll <= 28) {
+			this.lookAround();
+		} else if (roll <= 52) {
+			Point cur = Microbot.getMouse().getMousePosition();
+			if (cur != null) {
+				int nx = Math.max(0, Math.min(765, cur.x + Rs2Random.between(-25, 26)));
+				int ny = Math.max(0, Math.min(503, cur.y + Rs2Random.between(-20, 21)));
+				if (Math.abs(nx - cur.x) + Math.abs(ny - cur.y) > 1) {
+					naturalMouseMovement(nx, ny);
+				}
+			}
+			this.sleepCombat(100, 320);
+		} else if (roll <= 76) {
+			InterfaceTab current = Rs2Tab.getCurrentTab();
+			int tabRoll = ThreadLocalRandom.current().nextInt(4);
+			InterfaceTab glance = tabRoll == 0 ? InterfaceTab.EQUIPMENT
+					: tabRoll == 1 ? InterfaceTab.PRAYER
+					: tabRoll == 2 ? InterfaceTab.COMBAT : InterfaceTab.INVENTORY;
+			if (current != null && glance != current && Rs2Tab.switchTo(glance)) {
+				this.sleepCombat(130, 350);
+				Rs2Tab.switchTo(current);
+			}
+		} else if (roll <= 90) {
+			Point cur = Microbot.getMouse().getMousePosition();
+			if (cur != null) {
+				int nx = Math.max(0, Math.min(765, cur.x + Rs2Random.between(-8, 9)));
+				int ny = Math.max(0, Math.min(503, cur.y + Rs2Random.between(-8, 9)));
+				if (nx != cur.x || ny != cur.y) {
+					Microbot.getMouse().move(new net.runelite.api.Point(nx, ny));
+				}
+			}
+		} else {
+			this.sleepCombat(130, 350);
 		}
 	}
 
@@ -3670,7 +3731,7 @@ public class ViruzFFABotScript extends Script
 		this.log(this.status);
 		if (Rs2Random.between(0, 100) < 50) {
 			if (Rs2Tab.switchTo(InterfaceTab.INVENTORY)) {
-				this.sleepWithFatigue(300, 900);
+				this.sleepCombat(120, 320);
 				Rs2ItemModel food = Rs2Inventory.get(i -> i != null && i.getName() != null
 						&& (i.getName().toLowerCase(Locale.ROOT).contains("shark")
 						|| i.getName().toLowerCase(Locale.ROOT).contains("lobster")
@@ -3683,23 +3744,65 @@ public class ViruzFFABotScript extends Script
 					naturalMouseMovement(
 							566 + col * 42 + Rs2Random.between(-6, 6),
 							214 + row * 36 + Rs2Random.between(-6, 6));
-					this.sleepWithFatigue(200, 600);
+					this.sleepCombat(90, 220);
 				}
 			}
 		} else {
 			if (Rs2Tab.switchTo(InterfaceTab.EQUIPMENT)) {
-				this.sleepWithFatigue(300, 800);
+				this.sleepCombat(120, 320);
 				Rs2ItemModel weapon = Rs2Equipment.get(EquipmentInventorySlot.WEAPON);
 				if (weapon != null) {
 					naturalMouseMovement(Rs2Random.between(600, 660), Rs2Random.between(150, 200));
-					this.sleepWithFatigue(400, 1000);
+					this.sleepCombat(120, 320);
 				}
 			}
 		}
 		if (Rs2Random.between(0, 100) < 20) {
 			Rs2Tab.switchTo(InterfaceTab.COMBAT);
-			this.sleepWithFatigue(200, 500);
+			this.sleepCombat(80, 220);
 			Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+		}
+	}
+
+	private boolean hasAttackableTargetNow(Rs2PlayerModel localPlayer) {
+		if (!playerExists(localPlayer)) {
+			return false;
+		}
+		WorldPoint localTile = localPlayer.getWorldLocation();
+		if (localTile == null) {
+			return false;
+		}
+		String localName = localPlayer.getName() == null
+				? "" : localPlayer.getName().toLowerCase(Locale.ROOT).trim();
+		boolean localInSafeZone = this.SAFE_ZONE.contains(localTile);
+		return getPlayers(p -> this.isTargetValid(p, localPlayer, localName, localTile, localInSafeZone)
+				&& isTargetOnCooldown(p.getName())).anyMatch(p -> true);
+	}
+
+	private boolean isInActiveFfaArena() {
+		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
+		if (local == null) {
+			return false;
+		}
+		WorldPoint tile = local.getWorldLocation();
+		return tile != null && this.IN_FFA.contains(tile) && !this.SAFE_ZONE.contains(tile);
+	}
+
+	private void sleepCombat(int minMillis, int maxMillis) {
+		if (maxMillis <= minMillis) {
+			maxMillis = minMillis + 1;
+		}
+		long runtime = System.currentTimeMillis() - this.fatigueStart;
+		double fatigueFactor = this.getFatigueFactor(runtime);
+		double scale = 1.0 + Math.min(fatigueFactor * 0.012, 0.18);
+		double jitter = 0.92 + ThreadLocalRandom.current().nextDouble() * 0.16;
+		int total = (int) Math.round(Rs2Random.between(minMillis, maxMillis) * scale * jitter);
+		total = Math.max(10, Math.min(total, 650));
+		int elapsed = 0;
+		while (elapsed < total) {
+			int chunk = Math.min(total - elapsed, Rs2Random.between(20, 85));
+			Global.sleep(chunk);
+			elapsed += chunk;
 		}
 	}
 
@@ -3709,6 +3812,9 @@ public class ViruzFFABotScript extends Script
 		}
 
 		long now = System.currentTimeMillis();
+		boolean responsiveContext = this.isAttacking()
+				|| this.isInActiveFfaArena()
+				|| isPlayerInCombat(Rs2Player.getLocalPlayer());
 		long runtime = now - this.fatigueStart;
 		double fatigueFactor = this.getFatigueFactor(runtime);
 
@@ -3769,7 +3875,7 @@ public class ViruzFFABotScript extends Script
 			total = (int) (total * Math.max(0.6, 1.0 - this.energyBoost * 0.08));
 		}
 
-		if (ThreadLocalRandom.current().nextDouble() < 0.005 + fatigueFactor * 0.002) {
+		if (!responsiveContext && ThreadLocalRandom.current().nextDouble() < 0.005 + fatigueFactor * 0.002) {
 			total += Rs2Random.between(500, 3000);
 		}
 
@@ -3781,6 +3887,10 @@ public class ViruzFFABotScript extends Script
 			int chunk = Math.min(total - elapsed, chunkSize);
 			Global.sleep(chunk);
 			elapsed += chunk;
+
+			if (responsiveContext) {
+				continue;
+			}
 
 			double microMoveChance = 0.0008 + fatigueFactor * 0.0003;
 			if (ThreadLocalRandom.current().nextDouble() < microMoveChance) {
@@ -3821,14 +3931,15 @@ public class ViruzFFABotScript extends Script
 			}
 		}
 
-		if (Rs2Random.between(0, 1000) < 1 + (int) (fatigueFactor * 0.05) + (this.energyBoost > 2.0 ? 1 : 0)) {
+		if (!responsiveContext
+				&& Rs2Random.between(0, 1000) < 1 + (int) (fatigueFactor * 0.05) + (this.energyBoost > 2.0 ? 1 : 0)) {
 			this.performAntiban();
 		}
 
 		++this.actionsSinceBreak;
 		double fatigueAdjust = Math.max(0.55, 1.0 - fatigueFactor * 0.008);
 		int actionsLimit = (int) ((Rs2Random.between(25, 60) + this.energyBoost * 20) * fatigueAdjust / (1.0 + fatigueFactor * 0.02));
-		if (this.actionsSinceBreak > actionsLimit) {
+		if (this.actionsSinceBreak > actionsLimit && !responsiveContext) {
 			int maxBreak = (int) Math.min(5000.0, 1000.0 + fatigueFactor * 250.0);
 			Global.sleep(Rs2Random.between(500, maxBreak));
 			this.actionsSinceBreak = 0;
@@ -4845,7 +4956,8 @@ public class ViruzFFABotScript extends Script
 				if (isPlayerInCombat(localPlayer)) return;
 				this.status = "AI: Retaliating against " + attacker.getName() + " - " + suggestion.reason;
 				long delay = aiAssistant.calculateHumanReactionDelay(fatigueFactor, true);
-				this.sleepWithFatigue((int) delay, (int) (delay + 200));
+				int reaction = (int) Math.max(80, Math.min(delay, 300));
+				this.sleepCombat(reaction, reaction + 90);
 				if (playerExists(attacker) && !isPlayerInCombat(localPlayer)) {
 					boolean attacked = rightClickInteract(attacker);
 					if (attacked) {
@@ -4942,13 +5054,11 @@ public class ViruzFFABotScript extends Script
 		this.stopFarmModeRequested = true;
 	}
 
-	/** HUD "Add" button: queue a name so the script thread owns the nslist mutation. */
 	public void requestAddTargetFromHud(String name) {
 		if (name == null || name.trim().isEmpty()) return;
 		this.hudAddTargetRequest = name.trim();
 	}
 
-	/** HUD "Delete" button: queue a name so the script thread owns the nslist mutation. */
 	public void requestRemoveTargetFromHud(String name) {
 		if (name == null || name.trim().isEmpty()) return;
 		this.hudRemoveTargetRequest = name.trim();
@@ -4964,7 +5074,6 @@ public class ViruzFFABotScript extends Script
 		return this.attackSet.size();
 	}
 
-	/** Nearby players for the HUD's players tab, nearest first. */
 	public List<NearbyPlayer> getNearbyPlayers(int maxDistance, int limit) {
 		List<NearbyPlayer> result = new ArrayList<>();
 		if (limit <= 0 || maxDistance < 0) return result;
@@ -5020,7 +5129,6 @@ public class ViruzFFABotScript extends Script
 		}
 	}
 
-	/** Immutable HUD row for the nearby-players list. */
 	public static final class NearbyPlayer {
 		public final String name;
 		public final int combatLevel;

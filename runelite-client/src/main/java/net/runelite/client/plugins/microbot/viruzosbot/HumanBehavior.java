@@ -31,6 +31,7 @@ public class HumanBehavior {
     @Getter
     private int currentFatigueLevel;
     private long nextDistractionTime;
+    private long nextLookAroundTime = 0L;
 
     public HumanBehavior() {
         this.sessionStartTime = System.currentTimeMillis();
@@ -80,28 +81,67 @@ public class HumanBehavior {
         nextDistractionTime = System.currentTimeMillis() + baseDelay + fatigueExtra;
     }
 
-    public void handleDistraction() {
+    public void handleDistraction(boolean combatArea) {
+        if (combatArea) {
+            handleCombatDistraction();
+            return;
+        }
         int roll = ThreadLocalRandom.current().nextInt(100);
         if (roll < 50) {
             Global.sleep(1500 + ThreadLocalRandom.current().nextInt(4000));
         } else if (roll < 62) {
-            if (Rs2Tab.switchTo(InterfaceTab.INVENTORY)) {
-                Global.sleep(600 + ThreadLocalRandom.current().nextInt(1000));
-                Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+            InterfaceTab current = Rs2Tab.getCurrentTab();
+            InterfaceTab glance = current == InterfaceTab.PRAYER
+                    ? InterfaceTab.EQUIPMENT : InterfaceTab.PRAYER;
+            if (Rs2Tab.switchTo(glance)) {
+                Global.sleep(500 + ThreadLocalRandom.current().nextInt(900));
+                if (current != null) {
+                    Rs2Tab.switchTo(current);
+                }
             }
         } else if (roll < 74) {
             Microbot.naturalMouse.moveOffScreen();
             Global.sleep(2000 + ThreadLocalRandom.current().nextInt(4000));
         } else if (roll < 82) {
-            int lookX = ThreadLocalRandom.current().nextInt(200, 550);
-            int lookY = ThreadLocalRandom.current().nextInt(150, 350);
+            Point cur = mousePosition();
+            int lookX = clamp(cur.x + ThreadLocalRandom.current().nextInt(-140, 141), 0, SCREEN_WIDTH);
+            int lookY = clamp(cur.y + ThreadLocalRandom.current().nextInt(-90, 91), 0, SCREEN_HEIGHT);
             naturalMouseMovement(lookX, lookY);
         } else if (roll < 88) {
             rotateCamera(getCameraYaw() + ThreadLocalRandom.current().nextInt(-15, 15),
-                    getCameraPitch() + ThreadLocalRandom.current().nextInt(-8, 8));
-            Global.sleep(300 + ThreadLocalRandom.current().nextInt(800));
+                    clamp(getCameraPitch() + ThreadLocalRandom.current().nextInt(-8, 8), 128, 383));
+            Global.sleep(300 + ThreadLocalRandom.current().nextInt(500));
         } else {
             Global.sleep(3000 + ThreadLocalRandom.current().nextInt(6000));
+        }
+    }
+
+    private void handleCombatDistraction() {
+        int roll = ThreadLocalRandom.current().nextInt(100);
+        if (roll < 35) {
+            Point cur = mousePosition();
+            int nx = clamp(cur.x + ThreadLocalRandom.current().nextInt(-30, 31), 0, SCREEN_WIDTH);
+            int ny = clamp(cur.y + ThreadLocalRandom.current().nextInt(-20, 21), 0, SCREEN_HEIGHT);
+            if (Math.abs(nx - cur.x) + Math.abs(ny - cur.y) > 1) {
+                naturalMouseMovement(nx, ny);
+            }
+            Global.sleep(120 + ThreadLocalRandom.current().nextInt(280));
+        } else if (roll < 60) {
+            rotateCamera(getCameraYaw() + ThreadLocalRandom.current().nextInt(-7, 8),
+                    clamp(getCameraPitch() + ThreadLocalRandom.current().nextInt(-4, 5), 128, 383));
+            Global.sleep(140 + ThreadLocalRandom.current().nextInt(260));
+        } else if (roll < 82) {
+            InterfaceTab current = Rs2Tab.getCurrentTab();
+            int tabRoll = ThreadLocalRandom.current().nextInt(4);
+            InterfaceTab glance = tabRoll == 0 ? InterfaceTab.EQUIPMENT
+                    : tabRoll == 1 ? InterfaceTab.PRAYER
+                    : tabRoll == 2 ? InterfaceTab.COMBAT : InterfaceTab.INVENTORY;
+            if (current != null && glance != current && Rs2Tab.switchTo(glance)) {
+                Global.sleep(150 + ThreadLocalRandom.current().nextInt(250));
+                Rs2Tab.switchTo(current);
+            }
+        } else {
+            Global.sleep(180 + ThreadLocalRandom.current().nextInt(320));
         }
     }
 
@@ -146,16 +186,19 @@ public class HumanBehavior {
         Point startPos = mousePosition();
         int startX = startPos.x;
         int startY = startPos.y;
-        int distance = Math.max(1, (int) Math.hypot(targetX - startX, targetY - startY));
+        double distance = Math.max(1.0, Math.hypot(targetX - startX, targetY - startY));
 
         double speedMod = 1.0;
         long elapsed = System.currentTimeMillis() - sessionStartTime;
-        if (elapsed > 3600000) speedMod = 0.85 + ThreadLocalRandom.current().nextDouble() * 0.3;
-        if (elapsed > 7200000) speedMod = 0.7 + ThreadLocalRandom.current().nextDouble() * 0.4;
+        if (elapsed > 3600000) speedMod = 0.9 + ThreadLocalRandom.current().nextDouble() * 0.15;
+        if (elapsed > 7200000) speedMod = 0.8 + ThreadLocalRandom.current().nextDouble() * 0.25;
 
-        int steps = Math.max(8, (int)(distance / (2.5 * speedMod)));
-        steps = Math.min(steps, 100);
-        double spread = distance * 0.12 + ThreadLocalRandom.current().nextDouble() * 8;
+        double durationMs = (90.0 + 80.0 * Math.log(1.0 + distance / 40.0))
+                * (0.88 + ThreadLocalRandom.current().nextDouble() * 0.24) / speedMod;
+        durationMs = Math.max(70.0, Math.min(durationMs, 520.0));
+
+        int steps = Math.max(5, Math.min(42, (int) Math.round(distance / 14.0) + 4));
+        double spread = distance * 0.10 + ThreadLocalRandom.current().nextDouble() * 6;
 
         double arcBias = ThreadLocalRandom.current().nextDouble() * 0.2 - 0.1;
         int cp1x = (int) (startX + (targetX - startX) * (0.2 + arcBias) + ThreadLocalRandom.current().nextGaussian() * spread * 0.4);
@@ -163,7 +206,7 @@ public class HumanBehavior {
         int cp2x = (int) (startX + (targetX - startX) * (0.8 - arcBias) + ThreadLocalRandom.current().nextGaussian() * spread * 0.4);
         int cp2y = (int) (startY + (targetY - startY) * (0.8 - arcBias) + ThreadLocalRandom.current().nextGaussian() * spread * 0.4);
 
-        int pauseAt = steps > 15 ? ThreadLocalRandom.current().nextInt(steps / 3, 2 * steps / 3) : -1;
+        int pauseAt = steps > 14 ? ThreadLocalRandom.current().nextInt(steps / 3, 2 * steps / 3) : -1;
         boolean didPause = false;
 
         for (int i = 1; i <= steps; i++) {
@@ -173,13 +216,11 @@ public class HumanBehavior {
             int currentY = (int) (u * u * u * startY + 3 * u * u * t * cp1y + 3 * u * t * t * cp2y + t * t * t * targetY);
             Microbot.getMouse().move(new net.runelite.api.Point(currentX, currentY));
 
-            double velocityWeight = Math.sin(t * Math.PI);
-            int stepDelay;
-            if (i == pauseAt && !didPause && ThreadLocalRandom.current().nextDouble() < 0.35) {
-                stepDelay = 60 + ThreadLocalRandom.current().nextInt(120);
+            double velocityWeight = 0.55 + 0.45 * Math.sin(t * Math.PI);
+            int stepDelay = (int) Math.round((durationMs / steps) * velocityWeight);
+            if (i == pauseAt && !didPause && ThreadLocalRandom.current().nextDouble() < 0.18) {
+                stepDelay += 25 + ThreadLocalRandom.current().nextInt(65);
                 didPause = true;
-            } else {
-                stepDelay = 5 + (int) (16 * (1.0 - velocityWeight * 0.5) / speedMod);
             }
             Global.sleep(Math.max(2, stepDelay));
         }
@@ -192,29 +233,33 @@ public class HumanBehavior {
     }
 
     public boolean shouldHesitate() {
-        return ThreadLocalRandom.current().nextInt(100) < 12;
+        return ThreadLocalRandom.current().nextInt(100) < 8;
     }
 
     public int addHesitationDelay() {
-        return ThreadLocalRandom.current().nextInt(200, 1200);
+        return ThreadLocalRandom.current().nextInt(150, 650);
     }
 
     public boolean microMissclick() {
-        return ThreadLocalRandom.current().nextInt(100) < 4;
+        return ThreadLocalRandom.current().nextInt(100) < 2;
     }
 
     public boolean shouldLookAround() {
-        return ThreadLocalRandom.current().nextInt(100) < 5;
+        long now = System.currentTimeMillis();
+        if (now < nextLookAroundTime) return false;
+        if (ThreadLocalRandom.current().nextInt(100) >= 5) return false;
+        nextLookAroundTime = now + 45_000L + ThreadLocalRandom.current().nextLong(90_000L);
+        return true;
     }
 
     public void lookAround() {
-        int yawChange = ThreadLocalRandom.current().nextInt(-25, 25);
-        int pitchChange = ThreadLocalRandom.current().nextInt(-12, 12);
+        int yawChange = ThreadLocalRandom.current().nextInt(-8, 9);
+        int pitchChange = ThreadLocalRandom.current().nextInt(-4, 5);
         rotateCamera(
-                Math.max(0, Math.min(360, getCameraYaw() + yawChange)),
-                Math.max(128, Math.min(383, getCameraPitch() + pitchChange))
+                getCameraYaw() + yawChange,
+                clamp(getCameraPitch() + pitchChange, 128, 383)
         );
-        Global.sleep(300 + ThreadLocalRandom.current().nextInt(1500));
+        Global.sleep(120 + ThreadLocalRandom.current().nextInt(260));
     }
 
     public void resetSession() {
@@ -287,18 +332,21 @@ public class HumanBehavior {
         lastNaturalMouseMove = now;
         double roll = ThreadLocalRandom.current().nextDouble();
         if (roll < 0.06) {
-            int x = randInclusive(200, 550);
-            int y = randInclusive(150, 350);
-            naturalMouseMovement(x, y);
+            Point cur = mousePosition();
+            int x = clamp(cur.x + ThreadLocalRandom.current().nextInt(-90, 91), 0, SCREEN_WIDTH);
+            int y = clamp(cur.y + ThreadLocalRandom.current().nextInt(-60, 61), 0, SCREEN_HEIGHT);
+            if (Math.abs(x - cur.x) + Math.abs(y - cur.y) > 2) {
+                naturalMouseMovement(x, y);
+            }
         } else if (roll < 0.10) {
             rotateCamera(
-                    getCameraYaw() + randInclusive(-10, 10),
-                    getCameraPitch() + randInclusive(-5, 5)
+                    getCameraYaw() + randInclusive(-5, 5),
+                    clamp(getCameraPitch() + randInclusive(-3, 3), 128, 383)
             );
         } else if (roll < 0.13) {
             Point cur = mousePosition();
-            int nx = Math.max(0, Math.min(SCREEN_WIDTH, cur.x + ThreadLocalRandom.current().nextInt(-3, 4)));
-            int ny = Math.max(0, Math.min(SCREEN_HEIGHT, cur.y + ThreadLocalRandom.current().nextInt(-3, 4)));
+            int nx = clamp(cur.x + ThreadLocalRandom.current().nextInt(-3, 4), 0, SCREEN_WIDTH);
+            int ny = clamp(cur.y + ThreadLocalRandom.current().nextInt(-3, 4), 0, SCREEN_HEIGHT);
             if (Math.abs(nx - cur.x) + Math.abs(ny - cur.y) > 1) {
                 Microbot.getMouse().move(new net.runelite.api.Point(nx, ny));
             }
@@ -308,22 +356,22 @@ public class HumanBehavior {
     public long getNaturalAttackDelay() {
         long elapsed = System.currentTimeMillis() - sessionStartTime;
         double fatigueMod = 1.0;
-        if (elapsed > 3600000) fatigueMod = 1.0 + (elapsed - 3600000) / 7200000.0 * 0.3;
+        if (elapsed > 3600000) fatigueMod = 1.0 + (elapsed - 3600000) / 7200000.0 * 0.25;
 
-        double mean = 180 * fatigueMod;
-        double std = 60 * fatigueMod;
+        double mean = 150 * fatigueMod;
+        double std = 45 * fatigueMod;
         double raw = mean + ThreadLocalRandom.current().nextGaussian() * std;
-        long delay = Math.max(60, (long) raw);
+        long delay = Math.max(50, (long) raw);
 
-        if (ThreadLocalRandom.current().nextDouble() < 0.04) {
-            delay += randInclusive(600, 2500);
+        if (ThreadLocalRandom.current().nextDouble() < 0.025) {
+            delay += randInclusive(250, 800);
         }
 
-        if (ThreadLocalRandom.current().nextDouble() < 0.008) {
-            delay += randInclusive(1500, 4000);
+        if (ThreadLocalRandom.current().nextDouble() < 0.004) {
+            delay += randInclusive(800, 1800);
         }
 
-        return delay;
+        return Math.min(delay, 2200L);
     }
 
     public AntiBanSuggestion getContextualAntiBanAction(double fatigueFactor) {
@@ -428,7 +476,7 @@ public class HumanBehavior {
     }
 
     public void occasionalMisclick(int areaWidth, int areaHeight, double fatigueFactor) {
-        if (ThreadLocalRandom.current().nextDouble() >= 0.015 + fatigueFactor * 0.002) return;
+        if (ThreadLocalRandom.current().nextDouble() >= 0.006 + fatigueFactor * 0.0008) return;
         int maxOffX = Math.max(4, Math.min(areaWidth / 8, 40));
         int maxOffY = Math.max(4, Math.min(areaHeight / 8, 40));
         int offX = ThreadLocalRandom.current().nextInt(-maxOffX, maxOffX + 1);
@@ -469,6 +517,10 @@ public class HumanBehavior {
 
     private static int randInclusive(int min, int max) {
         return ThreadLocalRandom.current().nextInt(min, max + 1);
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static Point mousePosition() {
