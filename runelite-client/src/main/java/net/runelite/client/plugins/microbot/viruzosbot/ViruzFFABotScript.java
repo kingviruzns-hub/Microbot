@@ -30,6 +30,7 @@ import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
+import net.runelite.client.plugins.microbot.util.keyboard.Rs2Keyboard;
 import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
@@ -55,6 +56,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -142,6 +144,49 @@ public class ViruzFFABotScript extends Script
 	private void refreshSelectedArea() {
 		if (areaMap.isEmpty()) return;
 		this.currentArea = this.areaMap.get(this.selectedLocation);
+	}
+
+	public void setDiscordFocusPlayers(String namesCsv) {
+		discordFocusPlayerNames.clear();
+		if (namesCsv == null || namesCsv.trim().isEmpty()) {
+			discordFocusEnabled = false;
+			this.log("Discord focus cleared (empty input)");
+			return;
+		}
+		for (String name : namesCsv.split(",")) {
+			String trimmed = normalizeActorName(name);
+			if (!trimmed.isEmpty()) {
+				discordFocusPlayerNames.add(trimmed);
+			}
+		}
+		discordFocusEnabled = !discordFocusPlayerNames.isEmpty();
+		this.log("Discord focus set: " + String.join(", ", discordFocusPlayerNames));
+	}
+
+	public void clearDiscordFocusPlayers() {
+		discordFocusPlayerNames.clear();
+		discordFocusEnabled = false;
+		this.log("Discord focus cleared");
+	}
+
+	public boolean sayInChat(String message) {
+		if (message == null) return false;
+		String text = message.trim();
+		if (text.isEmpty()) return false;
+		if (text.length() > 80) {
+			text = text.substring(0, 80);
+		}
+		final String toSend = text;
+		try {
+			Rs2Keyboard.typeString(toSend);
+			Global.sleep(Rs2Random.between(80, 180));
+			Rs2Keyboard.enter();
+			this.log("Typed chat message: " + toSend);
+			return true;
+		} catch (Exception e) {
+			log.warn("Failed to type chat message: {}", e.getMessage());
+			return false;
+		}
 	}
 	private static final int REPORT_WIDGET_PARENT = 875;
 	private static final int REASON_PARENT_CHILD_INDEX = 19;
@@ -296,6 +341,8 @@ public class ViruzFFABotScript extends Script
 	@Setter
     private ViruzFFABotConfig config;
 	private final Set<String> focusPlayerNames = new HashSet<>();
+	private final Set<String> discordFocusPlayerNames = ConcurrentHashMap.newKeySet();
+	private volatile boolean discordFocusEnabled = false;
 	private long nextReportAttemptAtMs = 0L;
 	private long nextReportListReloadAtMs = 0L;
 	private static final long REPORT_ATTEMPT_MIN_INTERVAL_MS = 45_000L;
@@ -1887,7 +1934,8 @@ public class ViruzFFABotScript extends Script
 				return;
 			}
 			Set<String> activeAttackTargets = getActiveAttackTargets();
-			if (activeAttackTargets.isEmpty()) {
+			Set<String> activeFocusNames = getActiveFocusNames();
+			if (activeAttackTargets.isEmpty() && activeFocusNames.isEmpty()) {
 				this.status = "Attack list empty";
 				return;
 			}
@@ -1901,28 +1949,44 @@ public class ViruzFFABotScript extends Script
 			boolean localInSafeZone = this.SAFE_ZONE.contains(localTile);
 			targetCooldownUntilMs.entrySet().removeIf(e -> now >= e.getValue());
 
-			List<Rs2PlayerModel> candidateModels = getPlayers(p ->
-					this.isTargetValid(p, localPlayer, localName, localTile, localInSafeZone)
-							&& isTargetOnCooldown(p.getName()))
-					.collect(Collectors.toList());
-			List<Player> candidates = new ArrayList<>(candidateModels);
+			Set<String> activeFocus = getActiveFocusNames();
+			List<Rs2PlayerModel> candidateModels;
+			if (!activeFocus.isEmpty()) {
+				candidateModels = getPlayers(p ->
+						this.isEligibleFocusTarget(p, localPlayer, localName, localTile)
+								&& this.isTargetAttackableNow(p, localName, localInSafeZone)
+								&& activeFocus.contains(normalizeActorName(p.getName()))
+								&& isTargetOnCooldown(p.getName()))
+						.collect(Collectors.toList());
+			} else {
+				candidateModels = getPlayers(p ->
+						this.isTargetValid(p, localPlayer, localName, localTile, localInSafeZone)
+								&& isTargetOnCooldown(p.getName()))
+						.collect(Collectors.toList());
+			}
 
 			long fatigueRuntime = System.currentTimeMillis() - fatigueStart;
 			double fatigueFactor = this.getFatigueFactor(fatigueRuntime);
 
 			Rs2PlayerModel target = null;
-			if (focusPlayersEnabled && !focusPlayerNames.isEmpty()) {
+			if (!activeFocus.isEmpty()) {
 				target = candidateModels.stream()
-						.filter(p -> p.getName() != null && focusPlayerNames.contains(p.getName().toLowerCase(Locale.ROOT)))
+						.filter(p -> p.getName() != null && activeFocus.contains(normalizeActorName(p.getName())))
 						.findFirst().orElse(null);
 				if (target != null) {
 					this.status = "Focusing " + target.getName();
 				}
 			}
 			if (target == null) {
-				Player best = aiAssistant.selectBestTarget(candidates, localPlayer, activeAttackTargets, localInMulti, fatigueFactor);
+				List<Rs2PlayerModel> nsCandidates = activeFocus.isEmpty() ? candidateModels
+						: getPlayers(p -> this.isTargetValid(p, localPlayer, localName, localTile, localInSafeZone)
+								&& isTargetOnCooldown(p.getName())).collect(Collectors.toList());
+				List<Player> nsCandidatePlayers = new ArrayList<>(nsCandidates);
+				Player best = aiAssistant.selectBestTarget(nsCandidatePlayers, localPlayer, activeAttackTargets, localInMulti, fatigueFactor);
 				if (best != null) {
 					target = new Rs2PlayerModel(best);
+				} else if (!nsCandidates.isEmpty()) {
+					target = nsCandidates.get(ThreadLocalRandom.current().nextInt(nsCandidates.size()));
 				}
 			}
 
@@ -2894,24 +2958,41 @@ public class ViruzFFABotScript extends Script
 										   Rs2PlayerModel localPlayer,
 										   String localName,
 										   WorldPoint localTile) {
-		if (!playerExists(player) || !playerExists(localPlayer) || localTile == null) {
+		if (isBaseEligibleTarget(player, localPlayer, localName, localTile)) {
 			return false;
+		}
+		String playerName = normalizeActorName(player.getName());
+		return this.attackSet.contains(playerName)
+				&& !isMiaSuspended(playerName)
+				&& !isLureBot(playerName);
+	}
+
+	private boolean isEligibleFocusTarget(Rs2PlayerModel player,
+										  Rs2PlayerModel localPlayer,
+										  String localName,
+										  WorldPoint localTile) {
+        return !isBaseEligibleTarget(player, localPlayer, localName, localTile);
+    }
+
+	private boolean isBaseEligibleTarget(Rs2PlayerModel player,
+										 Rs2PlayerModel localPlayer,
+										 String localName,
+										 WorldPoint localTile) {
+		if (!playerExists(player) || !playerExists(localPlayer) || localTile == null) {
+			return true;
 		}
 		String rawName = player.getName();
 		if (rawName == null) {
-			return false;
+			return true;
 		}
-		String playerName = rawName.toLowerCase(Locale.ROOT).trim();
+		String playerName = normalizeActorName(rawName);
 		if (playerName.isEmpty() || playerName.equals(localName)) {
-			return false;
+			return true;
 		}
-		return this.attackSet.contains(playerName)
-				&& !isMiaSuspended(playerName)
-				&& !this.bluePhatNames.contains(playerName)
-				&& !this.clanMembers.contains(playerName)
-				&& !isLureBot(playerName)
-				&& !isStaffOfAirOnly(player)
-				&& distanceBetween(localPlayer, player) <= MAX_TARGET_DISTANCE;
+		return this.bluePhatNames.contains(playerName)
+				|| this.clanMembers.contains(playerName)
+				|| isStaffOfAirOnly(player)
+				|| !(distanceBetween(localPlayer, player) <= MAX_TARGET_DISTANCE);
 	}
 
 	private boolean hasWaitingInCombatTarget(Rs2PlayerModel localPlayer, String localName, WorldPoint localTile) {
@@ -4250,6 +4331,16 @@ public class ViruzFFABotScript extends Script
 		Set<String> active = new HashSet<>(attackSet);
 		active.removeAll(miaSuspendedTargets);
 		return active;
+	}
+
+	private Set<String> getActiveFocusNames() {
+		if (discordFocusEnabled && !discordFocusPlayerNames.isEmpty()) {
+			return new HashSet<>(discordFocusPlayerNames);
+		}
+		if (focusPlayersEnabled && !focusPlayerNames.isEmpty()) {
+			return new HashSet<>(focusPlayerNames);
+		}
+		return Collections.emptySet();
 	}
 
 	private void reinstateMiaTarget(String playerName) {

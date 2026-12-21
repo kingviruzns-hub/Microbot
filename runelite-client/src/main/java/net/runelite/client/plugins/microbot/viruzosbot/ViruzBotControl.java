@@ -220,6 +220,15 @@ public class ViruzBotControl extends Script {
             case "!delbphat":
                 handleDelBphat(arg);
                 break;
+            case "!focus":
+                handleFocus(arg);
+                break;
+            case "!unfocus":
+                handleUnfocus();
+                break;
+            case "!say":
+                handleSay(arg);
+                break;
             case "!farm":
                 if (isTargetUsername(arg)) handleFarm();
                 break;
@@ -231,7 +240,7 @@ public class ViruzBotControl extends Script {
                 break;
             default:
                 sendEmbed("❓ Unknown Command",
-                        "I don't recognize `" + cmd + "`.\nTry `!add`, `!del`, `!stats`, `!seen`, `!addbphat`, `!delbphat`, `!farm`, `!stopfarm` or `!restock`.",
+                        "I don't recognize `" + cmd + "`.\nTry `!add`, `!del`, `!stats`, `!seen`, `!addbphat`, `!delbphat`, `!focus`, `!unfocus`, `!say`, `!farm`, `!stopfarm` or `!restock`.",
                         COLOR_ERROR);
                 break;
         }
@@ -452,6 +461,78 @@ public class ViruzBotControl extends Script {
         return name == null ? "" : name.replace('\u00A0', ' ').trim().toLowerCase(Locale.ROOT);
     }
 
+    private void handleFocus(String names) {
+        if (names == null || names.trim().isEmpty()) {
+            sendEmbed("Missing Names", "Usage: `!focus name1,name2,name3`", COLOR_ERROR);
+            return;
+        }
+        ViruzFFABotScript s = activeScript();
+        if (s == null) {
+            sendEmbed("Bot Not Running",
+                    "No Viruz FFA bot client is available to set focus targets.",
+                    COLOR_ERROR);
+            return;
+        }
+        String normalized = names.replace(';', ',');
+        List<String> parsed = new ArrayList<>();
+        for (String part : normalized.split(",")) {
+            String t = part.trim();
+            if (!t.isEmpty()) parsed.add(t);
+        }
+        if (parsed.isEmpty()) {
+            sendEmbed("Missing Names", "Usage: `!focus name1,name2,name3`", COLOR_ERROR);
+            return;
+        }
+        s.setDiscordFocusPlayers(String.join(",", parsed));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parsed.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append("**").append(parsed.get(i)).append("**");
+        }
+        sendEmbed("Focus Set",
+                "Now prioritizing: " + sb + ".\nIf none are seen/spotted, the bot falls back to `nslist.txt`.\nUse `!unfocus` to clear.",
+                COLOR_INFO);
+    }
+
+    private void handleUnfocus() {
+        ViruzFFABotScript s = activeScript();
+        if (s == null) {
+            sendEmbed("Bot Not Running",
+                    "No Viruz FFA bot client is available to clear focus.",
+                    COLOR_ERROR);
+            return;
+        }
+        s.clearDiscordFocusPlayers();
+        sendEmbed("Focus Cleared",
+                "Focus list cleared. The bot will now use `nslist.txt` targets normally.",
+                COLOR_SUCCESS);
+    }
+
+    private void handleSay(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            sendEmbed("Missing Text", "Usage: `!say text to type here`", COLOR_ERROR);
+            return;
+        }
+        ViruzFFABotScript s = activeScript();
+        if (s == null) {
+            sendEmbed("Bot Not Running",
+                    "No Viruz FFA bot client is available to send chat.",
+                    COLOR_ERROR);
+            return;
+        }
+        String toSend = text.trim();
+        boolean sent = s.sayInChat(toSend);
+        if (sent) {
+            String preview = toSend.length() > 80 ? toSend.substring(0, 80) + "..." : toSend;
+            sendEmbed("Message Sent",
+                    "Typed in game chat:\n`" + preview + "`",
+                    COLOR_SUCCESS);
+        } else {
+            sendEmbed("Send Failed",
+                    "Could not type the message in game chat.",
+                    COLOR_ERROR);
+        }
+    }
     private void handleFarm() {
         ViruzFFABotScript s = activeScript();
         if (s == null) {
