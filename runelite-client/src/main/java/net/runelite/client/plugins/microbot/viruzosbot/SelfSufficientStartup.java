@@ -1842,10 +1842,13 @@ public class SelfSufficientStartup {
         int bankNoted = Rs2Bank.count(AIR_TALISMAN_NOTED);
         int invNoted = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED);
         int total = bankUnnoted + bankNoted + invNoted;
-        int required = estimatedRequiredStartupCoins();
+        int required = (this.restock && this.returnToClanWarsAfterRestock && !this.resumeTrainingAfterRestock)
+                ? requiredRestockSupplyCost()
+                : estimatedRequiredStartupCoins();
         long value = (long) total * TALISMAN_SELL_PRICE + totalCoinPurse();
-        log.info("[SS] BANK_NOTE_BATCH: totalTalismans={} value={} required~={} bankUnnoted={} bankNoted={} invNoted={}",
-                total, value, required, bankUnnoted, bankNoted, invNoted);
+        log.info("[SS] BANK_NOTE_BATCH: totalTalismans={} value={} required~={} bankUnnoted={} bankNoted={} invNoted={} restockSupply={}",
+                total, value, required, bankUnnoted, bankNoted, invNoted,
+                this.restock && this.returnToClanWarsAfterRestock && !this.resumeTrainingAfterRestock);
 
         if (this.farm || value < required) {
             Rs2Bank.closeBank();
@@ -3173,7 +3176,7 @@ public class SelfSufficientStartup {
 
     private void doHomeTeleport() {
         if (nearLumbridge(Rs2Player.getWorldLocation())) {
-            startRestockPhases(true);
+            handleLumbridgeRestockArrival();
             return;
         }
         long now = System.currentTimeMillis();
@@ -3197,10 +3200,112 @@ public class SelfSufficientStartup {
         boolean arrived = Global.sleepUntil(() -> nearLumbridge(Rs2Player.getWorldLocation()), 35000);
         if (arrived) {
             Rs2Tab.switchTo(InterfaceTab.INVENTORY);
-            startRestockPhases(true);
+            handleLumbridgeRestockArrival();
         } else {
             log.warn("[SS] HOME_TELEPORT: did not arrive in Lumbridge (try {})", this.tpTries);
         }
+    }
+
+    private void handleLumbridgeRestockArrival() {
+        if (this.restock && this.returnToClanWarsAfterRestock && !this.resumeTrainingAfterRestock) {
+            prepareRestockFromLumbridgeBank();
+            return;
+        }
+        startRestockPhases(true);
+    }
+
+    /**
+     * Restock flow requested by FFA bot: after arriving at Lumbridge castle, check bank first,
+     * withdraw all air talismans as noted, then farm duke until inventory talisman gp value is
+     * enough to sell at GE and buy required arrows/mind runes for the restock.
+     */
+    private void prepareRestockFromLumbridgeBank() {
+        log.info("[SS] Restock arrival at Lumbridge - checking bank for air talismans before farming");
+        if (!Rs2Bank.isOpen()) {
+            Rs2Bank.walkToBankAndUseBank();
+            if (!Global.sleepUntil(Rs2Bank::isOpen, 8000)) {
+                log.warn("[SS] Restock bank prep: bank did not open, retrying next tick");
+                return;
+            }
+        }
+        dismissBankTutorialIfPresent();
+        Rs2Bank.setWithdrawAsNote();
+        Global.sleep(200, 350);
+
+        int bankUnnoted = Rs2Bank.count(AIR_TALISMAN_ID);
+        int bankNoted = Rs2Bank.count(AIR_TALISMAN_NOTED);
+        if (bankUnnoted > 0 && !Rs2Inventory.isFull()) {
+            log.info("[SS] Restock bank prep: withdrawing {} unnoted air talismans as noted", bankUnnoted);
+            Rs2Bank.withdrawAll(AIR_TALISMAN_ID);
+            Global.sleepUntil(() -> !Rs2Bank.isOpen() || Rs2Bank.count(AIR_TALISMAN_ID) == 0
+                    || Rs2Inventory.hasItem(AIR_TALISMAN_NOTED), 3000);
+        }
+        if (bankNoted > 0 && !Rs2Inventory.isFull()) {
+            log.info("[SS] Restock bank prep: withdrawing {} noted air talismans", bankNoted);
+            Rs2Bank.withdrawAll(AIR_TALISMAN_NOTED);
+            Global.sleepUntil(() -> !Rs2Bank.isOpen() || Rs2Bank.count(AIR_TALISMAN_NOTED) == 0
+                    || Rs2Inventory.hasItem(AIR_TALISMAN_NOTED), 3000);
+        }
+
+        // Also grab coins if present so GE can place buys without an extra trip.
+        int bankCoins = Rs2Bank.count("Coins");
+        if (bankCoins > 0 && (Rs2Inventory.hasItem("Coins") || !Rs2Inventory.isFull())) {
+            Rs2Bank.withdrawAll("Coins");
+            Global.sleep(300, 500);
+        }
+
+        Rs2Bank.closeBank();
+        Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+
+        this.restock = true;
+        this.farm = false;
+        this.endgame = true;
+        this.returnToClanWarsAfterRestock = true;
+        this.resumeTrainingAfterRestock = false;
+        this.restockFresh = false;
+        this.bankChecked = true;
+        this.batchesThisRun = RESTOCK_BATCHES;
+        this.talismanBatch = 1;
+        this.gearIndex = 0;
+        this.groundDropCount = 0;
+        this.dropsSinceLastRefresh = 0;
+        this.pickupRetryCount = 0;
+        this.lastGroundRefreshAt = 0L;
+        this.talismanSellPrice = TALISMAN_SELL_PRICE;
+        this.talismanSellOfferAt = 0L;
+        this.talismanSoldQty = 0;
+        resetMarketState();
+
+        int invTalismanGp = inventoryTalismanGpValue();
+        int required = requiredRestockSupplyCost();
+        log.info("[SS] Restock bank prep complete: invTalismanGp={} coins={} requiredSupplyCost={}", invTalismanGp, coins(), required);
+
+        if (invTalismanGp + coins() >= required) {
+            this.phase = Phase.WALK_TO_GE;
+            log.info("[SS] Enough talisman/coin value in inventory for restock - heading to GE");
+        } else {
+            this.phase = Phase.GO_TO_DUKE;
+            log.info("[SS] Not enough talisman value for restock ({} < {}) - farming Duke Horacio", invTalismanGp + coins(), required);
+        }
+    }
+
+    private int inventoryTalismanGpValue() {
+        int total = Rs2Inventory.itemQuantity(AIR_TALISMAN_NOTED) + Rs2Inventory.itemQuantity(AIR_TALISMAN_ID);
+        return total * TALISMAN_SELL_PRICE;
+    }
+
+    private int requiredRestockSupplyCost() {
+        if (isRanged()) {
+            int have = mithrilArrows() + (Rs2Bank.isOpen() ? Rs2Bank.count(MITHRIL_ARROW_ID) : 0);
+            int need = Math.max(0, CLAN_WARS_MITHRIL_ARROW_BUY_LIMIT - have);
+            return need * MITHRIL_ARROW_BUY_PRICE + 500;
+        }
+        int have = mindRunes() + (Rs2Bank.isOpen() ? Rs2Bank.count(MIND_RUNE_ID) : 0);
+        int need = Math.max(0, ENDGAME_MIND_RUNE_TARGET - have);
+        int waterNeed = isMageClanWarsEndgame() ? 0 : Math.max(0, WATER_RUNE_TARGET - waterRunes() - (Rs2Bank.isOpen() ? Rs2Bank.count(WATER_RUNE_ID) : 0));
+        return need * MIND_RUNE_BUY_PRICE
+                + waterNeed * WATER_RUNE_BUY_PRICE
+                + 500;
     }
 
     private void doTeleportClanWars() {

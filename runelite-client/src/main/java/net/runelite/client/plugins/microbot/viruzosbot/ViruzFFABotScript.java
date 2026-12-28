@@ -26,6 +26,7 @@ import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectM
 import net.runelite.client.plugins.microbot.api.tileobject.models.TileObjectType;
 import net.runelite.client.plugins.microbot.util.Global;
 import net.runelite.client.plugins.microbot.util.math.Rs2Random;
+import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
@@ -297,8 +298,13 @@ public class ViruzFFABotScript extends Script
 	private final String filePath = Config.getNsListFilePath();
 	private static final String BLUE_PHAT_NAME = "Blue partyhat";
 	private static final String STAFF_OF_AIR = "Staff of air";
-	private static final int LOW_MIND_RUNE_THRESHOLD = 1000;
-	private static final int LOW_MITHRIL_ARROW_THRESHOLD = 50;
+	private static final int LOW_MIND_RUNE_THRESHOLD = 500; // trigger check below 500
+	private static final int BANK_MIND_RUNE_WITHDRAW_MIN = 2000; // withdraw from bank if bank has more than this
+	private static final int RESTOCK_MIND_RUNE_TARGET = 6000;
+
+	private static final int LOW_MITHRIL_ARROW_THRESHOLD = 300; // trigger check below 300
+	private static final int BANK_MITHRIL_ARROW_WITHDRAW_MIN = 1000; // withdraw from bank if bank has more than this
+	private static final int RESTOCK_MITHRIL_ARROW_TARGET = 2000;
 	private static final long MITHRIL_ARROW_CHECK_INTERVAL_MS = 10_000L;
 	private static final int MAGIC_CASTING_STYLE = 4;
 	private static final int MAGIC_DEFENSIVE_CASTING_STYLE = 5;
@@ -2357,17 +2363,23 @@ public class ViruzFFABotScript extends Script
 		if (!isUsingMagicAttackStyle()) {
 			return;
 		}
-		Rs2ItemModel mindRunes = Rs2Inventory.get("Mind rune", true);
-		int mindRuneCount = (mindRunes == null) ? 0 : mindRunes.getQuantity();
+		int mindRuneCount = getMindRuneCount();
 		if (mindRuneCount >= LOW_MIND_RUNE_THRESHOLD) {
 			return;
 		}
-		DiscordWebhook2.sendMessage("@Viruz, mind runes are running low (" + mindRuneCount + ")");
 		if (!isAtClanWars()) {
 			return;
 		}
+
+		this.status = "Checking bank for mind runes";
+		this.log("Mind runes low (" + mindRuneCount + " < " + LOW_MIND_RUNE_THRESHOLD + ") - checking bank before restock");
+		if (tryWithdrawMindRunesFromBank()) {
+			return;
+		}
+
+		DiscordWebhook2.sendMessage("@Viruz, mind runes are running low (" + mindRuneCount + ") and bank has <= " + BANK_MIND_RUNE_WITHDRAW_MIN);
 		this.status = "Restocking mind runes via self-sufficient startup";
-		this.log("Mind runes low at Clan Wars - home teleporting to Lumbridge to farm air talismans");
+		this.log("Mind runes low at Clan Wars and bank has <= " + BANK_MIND_RUNE_WITHDRAW_MIN + " - home teleporting to Lumbridge to farm air talismans");
 		this.selfSufficientStartup.beginRuneRestock();
 		this.selfSufficientStartupDecided = true;
 		this.selfSufficientStartupDone = false;
@@ -2380,14 +2392,113 @@ public class ViruzFFABotScript extends Script
 		int arrows = mithrilArrowCount();
 		if (arrows >= LOW_MITHRIL_ARROW_THRESHOLD) return;
 		if (!isAtClanWars()) return;
-		DiscordWebhook2.sendMessage("@Viruz, mithril arrows are running low (" + arrows + ")");
+
+		this.status = "Checking bank for mithril arrows";
+		this.log("Mithril arrows low (" + arrows + " < " + LOW_MITHRIL_ARROW_THRESHOLD + ") - checking bank before restock");
+		if (tryWithdrawMithrilArrowsFromBank()) {
+			return;
+		}
+
+		DiscordWebhook2.sendMessage("@Viruz, mithril arrows are running low (" + arrows + ") and bank has <= " + BANK_MITHRIL_ARROW_WITHDRAW_MIN);
 		this.status = "Restocking mithril arrows via self-sufficient startup";
-		this.log("Mithril arrows low (" + arrows + ") at Clan Wars - restocking and returning to Clan Wars");
+		this.log("Mithril arrows low (" + arrows + ") at Clan Wars and bank has <= " + BANK_MITHRIL_ARROW_WITHDRAW_MIN + " - restocking and returning to Clan Wars");
 		this.selfSufficientStartup.reset();
 		this.selfSufficientStartup.beginAmmoRestock();
 		this.selfSufficientStartupDecided = true;
 		this.selfSufficientStartupDone = false;
 		this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
+	}
+
+	private boolean tryWithdrawMindRunesFromBank() {
+		if (openBankForSupplyCheck()) {
+			this.log("Could not open bank for mind rune check - will restock");
+			return false;
+		}
+		try {
+			int bankMindRunes = Rs2Bank.count("Mind rune");
+			this.log("Bank mind rune count: " + bankMindRunes);
+			if (bankMindRunes <= BANK_MIND_RUNE_WITHDRAW_MIN) {
+				return false;
+			}
+			int current = getMindRuneCount();
+			int toWithdraw = Math.max(0, RESTOCK_MIND_RUNE_TARGET - current);
+			if (toWithdraw == 0) {
+				return true;
+			}
+			boolean withdrawn = Rs2Bank.withdrawX("Mind rune", toWithdraw);
+			if (!withdrawn) {
+				withdrawn = Rs2Bank.withdrawAll("Mind rune");
+			}
+			Global.sleepUntil(() -> getMindRuneCount() > current, 3000);
+			int after = getMindRuneCount();
+			this.log("Withdrew mind runes from bank (before=" + current + ", after=" + after + ", bankHad=" + bankMindRunes + ", withdrew=" + withdrawn + ")");
+			return after > current;
+		} finally {
+			closeBankIfOpen();
+		}
+	}
+
+	private boolean tryWithdrawMithrilArrowsFromBank() {
+		if (openBankForSupplyCheck()) {
+			this.log("Could not open bank for mithril arrow check - will restock");
+			return false;
+		}
+		try {
+			int bankArrows = Rs2Bank.count(MITHRIL_ARROW_ID);
+			this.log("Bank mithril arrow count: " + bankArrows);
+			if (bankArrows <= BANK_MITHRIL_ARROW_WITHDRAW_MIN) {
+				return false;
+			}
+			int current = mithrilArrowCount();
+			int toWithdraw = Math.max(0, RESTOCK_MITHRIL_ARROW_TARGET - current);
+			if (toWithdraw == 0) {
+				return true;
+			}
+			if (!Rs2Bank.hasItem(MITHRIL_ARROW_ID)) {
+				return false;
+			}
+			// Prefer withdrawing as item so they can be equipped/used.
+			boolean withdrawn = Rs2Bank.withdrawX(MITHRIL_ARROW_ID, toWithdraw);
+			if (!withdrawn) {
+				withdrawn = Rs2Bank.withdrawAll(MITHRIL_ARROW_ID);
+			}
+			Global.sleepUntil(() -> mithrilArrowCount() > current, 3000);
+			int after = mithrilArrowCount();
+			this.log("Withdrew mithril arrows from bank (before=" + current + ", after=" + after + ", bankHad=" + bankArrows + ", withdrew=" + withdrawn + ")");
+
+			// Equip if not already equipped.
+			if (!Rs2Equipment.isWearing(MITHRIL_ARROW_ID) && Rs2Inventory.hasItem(MITHRIL_ARROW_ID)) {
+				Rs2Inventory.interact(MITHRIL_ARROW_ID, "Wield");
+				Global.sleepUntil(() -> Rs2Equipment.isWearing(MITHRIL_ARROW_ID), 2000);
+			}
+			return after > current;
+		} finally {
+			closeBankIfOpen();
+		}
+	}
+
+	private boolean openBankForSupplyCheck() {
+		if (Rs2Bank.isOpen()) {
+			return false;
+		}
+		if (!isAtClanWars()) {
+			return true;
+		}
+		if (!Rs2Bank.walkToBankAndUseBank()) {
+			Rs2Bank.openBank();
+		}
+		return !Global.sleepUntil(Rs2Bank::isOpen, 8000);
+	}
+
+	private void closeBankIfOpen() {
+		if (Rs2Bank.isOpen()) {
+			Rs2Bank.closeBank();
+			Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+		}
+	}
+
+	private int getMindRuneCount() {
+		return Rs2Inventory.itemQuantity("Mind rune");
 	}
 
 	private int mithrilArrowCount() {
