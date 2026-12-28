@@ -11,13 +11,6 @@ import net.runelite.api.Experience;
 import net.runelite.api.Skill;
 import net.runelite.client.plugins.microbot.Microbot;
 
-/**
- * Session-scoped per-skill XP tracker for the HUD.
- *
- * <p>Every skill is sampled once per second on the script thread. The first sample taken while
- * logged in becomes the session baseline, so the HUD can show "Magic 45(+5)" (start level plus
- * levels gained) together with the XP gained and the XP/hour rate for each skill.
- */
 final class SkillXpTracker
 {
 	private static final long SAMPLE_INTERVAL_MS = 1_000L;
@@ -62,7 +55,6 @@ final class SkillXpTracker
 			return;
 		}
 
-		// Game state reads belong on the client thread; sample every skill in one hop.
 		final Skill[] skills = Skill.values();
 		final long[] current = Microbot.getClientThread().runOnClientThreadOptional(() -> {
 			Client client = Microbot.getClient();
