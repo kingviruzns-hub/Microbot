@@ -1393,6 +1393,7 @@ public class ViruzFFABotScript extends Script
 				sessionTracker.recordDeath();
 				wasInFfaArea = false;
 				lastInCombatMs = 0L;
+				this.equipMithrilArrowsFromInventoryIfPresent();
 			}
 			if (this.forcedBreakPending) {
 				this.forcedBreakPending = false;
@@ -2505,6 +2506,19 @@ public class ViruzFFABotScript extends Script
 		int count = Rs2Inventory.itemQuantity(MITHRIL_ARROW);
 		Rs2ItemModel equipped = Rs2Equipment.get(MITHRIL_ARROW_ID);
 		return equipped == null ? count : count + equipped.getQuantity();
+	}
+
+	private void equipMithrilArrowsFromInventoryIfPresent() {
+		if (Rs2Equipment.isWearing(MITHRIL_ARROW_ID)) {
+			return;
+		}
+		if (!Rs2Inventory.hasItem(MITHRIL_ARROW_ID)) {
+			return;
+		}
+		this.status = "Equipping mithril arrows";
+		this.log(this.status);
+		Rs2Inventory.interact(MITHRIL_ARROW_ID, "Wield");
+		Global.sleepUntil(() -> Rs2Equipment.isWearing(MITHRIL_ARROW_ID), 2000);
 	}
 
 	private boolean isRangedWeaponEquipped() {
