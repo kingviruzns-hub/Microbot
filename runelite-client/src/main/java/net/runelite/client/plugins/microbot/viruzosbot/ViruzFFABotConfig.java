@@ -36,13 +36,13 @@ public interface ViruzFFABotConfig extends Config {
     @ConfigItem(keyName = "attack", name = "Attack", description = "Attack targets", position = 0, section = toggles)
     default boolean attack() { return true; }
 
-    @ConfigItem(keyName = "walkToTarget", name = "Walk to target", description = "Walk to target", position = 1, section = toggles)
+    @ConfigItem(keyName = "walkToTarget", name = "Walk to target", description = "Walks to target before attacking", position = 1, section = toggles)
     default boolean walkToTarget() { return false; }
 
-    @ConfigItem(keyName = "quickPrayer", name = "Quick prayer", description = "Quick prayer", position = 2, section = toggles)
+    @ConfigItem(keyName = "quickPrayer", name = "Quick prayer", description = "Toggles Quick Prayers before entering FFA", position = 2, section = toggles)
     default boolean quickPrayer() { return false; }
 
-    @ConfigItem(keyName = "prayerOff", name = "Turn prayer off if no target", description = "Turn prayer off if no target", position = 3, section = toggles)
+    @ConfigItem(keyName = "prayerOff", name = "NoAggro Toggle Prayers", description = "Turn prayer off if no target", position = 3, section = toggles)
     default boolean prayerOff() { return false; }
 
     @ConfigItem(keyName = "switchPrayers", name = "Switch prayers", description = "Switch prayers", position = 4, section = toggles)
@@ -51,25 +51,25 @@ public interface ViruzFFABotConfig extends Config {
     @ConfigItem(keyName = "freeRoam", name = "Persistant", description = "Bypass Anti-Drag", position = 5, section = toggles)
     default boolean freeRoam() { return false; }
 
-    @ConfigItem(keyName = "protectBluePhats", name = "Protect BluePhats", description = "Protect BluePhats", position = 6, section = toggles)
+    @ConfigItem(keyName = "protectBluePhats", name = "Protect BluePhats", description = "Aggros targets who attack names listed in BluePhats", position = 6, section = toggles)
     default boolean protectBluePhats() { return false; }
 
     @ConfigItem(keyName = "report", name = "Report targets", description = "Report targets", position = 7, section = toggles)
     default boolean report() { return false; }
 
-    @ConfigItem(keyName = "lureMulti", name = "Lure Multi", description = "Lure Multi", position = 8, section = toggles)
+    @ConfigItem(keyName = "lureMulti", name = "Do not enable", description = "Work in progress", position = 8, section = toggles)
     default boolean lureMulti() { return false; }
 
     @ConfigItem(keyName = "updateTrackers", name = "Update Trackers", description = "Run a full tracker scan now, then automatically turn this off when complete", position = 9, section = toggles)
     default boolean updateTrackers() { return false; }
 
-    @ConfigItem(keyName = "noDrag", name = "No Drag", description = "No Drag", position = 10, section = toggles)
+    @ConfigItem(keyName = "noDrag", name = "No Drag", description = "Forces No Dragging at all", position = 10, section = toggles)
     default boolean noDrag() { return false; }
 
     @ConfigItem(keyName = "dragMode", name = "Drag-Mode", description = "Drag targets from your current tile: to Portal then safe zone then back to your area from Hills/Lava/Pond and their single areas (east/west from Portal). Players who attack you first are dragged instantly, and re-attacked until dragged.", position = 11, section = toggles)
     default boolean dragMode() { return false; }
 
-    @ConfigItem(keyName = "hideHud", name = "Toggle HUD", description = "Hide/unhide the Viruz FFA Bot HUD overlay", position = 12, section = toggles)
+    @ConfigItem(keyName = "hideHud", name = "Toggle HUD", description = "Hide/unhide the HUD overlay", position = 12, section = toggles)
     default boolean hideHud() { return false; }
 
     @ConfigSection(name = "Location", description = "Combat area selection", position = 1)
@@ -81,7 +81,7 @@ public interface ViruzFFABotConfig extends Config {
     @ConfigSection(name = "Player Lists", description = "Comma-separated player name lists", position = 2)
     String playerLists = "playerLists";
 
-    @ConfigItem(keyName = "focusPlayers", name = "Focus Players", description = "Only target these players (comma-separated)", position = 0, section = playerLists)
+    @ConfigItem(keyName = "focusPlayers", name = "Focus Players", description = "Prioritizes these players if nearby first (comma-separated)", position = 0, section = playerLists)
     default String focusPlayers() { return ""; }
 
     @ConfigItem(keyName = "unlist", name = "Unlist", description = "Players to unlist on start (comma-separated)", position = 1, section = playerLists)
