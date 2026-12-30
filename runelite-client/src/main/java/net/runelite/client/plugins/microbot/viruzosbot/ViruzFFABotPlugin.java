@@ -15,7 +15,7 @@ import javax.inject.Inject;
 
 @SuppressWarnings("unused")
 @PluginDescriptor(
-		name = PluginDescriptor.Default + "Viruz FFA Bot",
+		name = PluginDescriptor.Default + "BluePhatsBot",
 		description = "BluePhats FFA Bot",
 		tags = {"microbot", "pvp", "clanwars", "minigame", "viruz"},
 		enabledByDefault = false,
