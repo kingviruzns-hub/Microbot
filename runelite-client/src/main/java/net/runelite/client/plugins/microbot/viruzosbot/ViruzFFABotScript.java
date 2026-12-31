@@ -83,7 +83,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.61";
+	static final String VERSION = "1.0.62";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -859,6 +859,9 @@ public class ViruzFFABotScript extends Script
 	public boolean run() {
 		sessionInitialized.set(false);
 		sessionAnnounced = false;
+		this.startupLoadoutChecked = false;
+		this.nextStartupLoadoutCheckMs = 0L;
+		this.preferredLoadoutStyle = null;
 		mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
 			try {
 				if (!sessionInitialized.get()) {
@@ -1063,6 +1066,10 @@ public class ViruzFFABotScript extends Script
 			this.selfSufficientStartup.beginRestock();
 			this.selfSufficientStartupDecided = true;
 			this.selfSufficientStartupDone = false;
+			// After restock, re-check/equip loadout once.
+			this.startupLoadoutChecked = false;
+			this.nextStartupLoadoutCheckMs = 0L;
+			this.preferredLoadoutStyle = null;
 			this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
 			this.log("Restock run started via Discord");
 			sendDiscordEmbed("🔁 Restocking run started");
@@ -1076,6 +1083,8 @@ public class ViruzFFABotScript extends Script
 			this.selfSufficientStartup.beginFarm();
 			this.selfSufficientStartupDecided = true;
 			this.selfSufficientStartupDone = false;
+			this.startupLoadoutChecked = false;
+			this.nextStartupLoadoutCheckMs = 0L;
 			this.status = "Self-sufficient startup: " + this.selfSufficientStartup.phase;
 			this.log("Farm mode started via Discord");
 			sendDiscordEmbed("🌾 Farming mode started - endless farm mode");
@@ -1135,11 +1144,14 @@ public class ViruzFFABotScript extends Script
 					+ "+, otherwise total level above "
 					+ SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD
 					+ ") - running self-sufficient startup before the FFA loop");
-			SelfSufficientStartup.TrainingStyle trainingStyle = ThreadLocalRandom.current().nextInt(100) < 65
+			CombatLoadoutStyle loadoutStyle = this.preferredLoadoutStyle != null
+					? this.preferredLoadoutStyle
+					: determinePreferredLoadoutStyle();
+			SelfSufficientStartup.TrainingStyle trainingStyle = loadoutStyle == CombatLoadoutStyle.RANGED
 					? SelfSufficientStartup.TrainingStyle.RANGED
 					: SelfSufficientStartup.TrainingStyle.MAGE;
 			this.selfSufficientStartup.setTrainingStyle(trainingStyle);
-			this.log("Self-sufficient startup training style randomly selected: " + trainingStyle + " (65% range / 35% mage)");
+			this.log("Self-sufficient startup training style selected from highest combat style: " + trainingStyle);
 			this.selfSufficientStartup.reset();
 			this.selfSufficientStartup.detectAndSetPhase();
 		}
@@ -1167,24 +1179,6 @@ public class ViruzFFABotScript extends Script
 		this.log(this.status);
 		sendDiscordEmbed("Returning to Ferox Enclave via Clan Wars minigame teleport");
 	}
-
-	private boolean hasRequiredFfaGearEquipped() {
-		if (this.preferredLoadoutStyle == null) {
-			this.preferredLoadoutStyle = determinePreferredLoadoutStyle();
-		}
-		SelfSufficientStartup ss = this.selfSufficientStartup;
-		if (this.preferredLoadoutStyle == CombatLoadoutStyle.RANGED) {
-			ss.setTrainingStyle(SelfSufficientStartup.TrainingStyle.RANGED);
-			return !ss.missingEquippedGearNames().isEmpty()
-					|| (!Rs2Equipment.isWearing(MITHRIL_ARROW_ID) && !Rs2Equipment.isWearing(884));
-		}
-		if (this.preferredLoadoutStyle == CombatLoadoutStyle.MAGE) {
-			ss.setTrainingStyle(SelfSufficientStartup.TrainingStyle.MAGE);
-			return !ss.missingEquippedGearNames().isEmpty() || (!ss.hasMageSupplies() && !Rs2Inventory.hasItem("Mind rune"));
-		}
-		return !ss.missingMeleeEquippedLoadoutNames().isEmpty();
-	}
-
 
 
 	private boolean handleFeroxTeleport() {
@@ -1465,11 +1459,6 @@ public class ViruzFFABotScript extends Script
 		if (this.currentArea == null) {
 			this.status = "No location selected";
 			if (this.AT_LOBBY.contains(tile)) {
-				if (hasRequiredFfaGearEquipped()) {
-					this.startupLoadoutChecked = false;
-					this.nextStartupLoadoutCheckMs = 0L;
-					return;
-				}
 				if (this.forcedBreakPending) {
 					this.forcedBreakPending = false;
 					this.takeForcedBreak();
@@ -1480,11 +1469,6 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 		} else if (this.AT_LOBBY.contains(tile)) {
-			if (hasRequiredFfaGearEquipped()) {
-				this.startupLoadoutChecked = false;
-				this.nextStartupLoadoutCheckMs = 0L;
-				return;
-			}
 			if (wasInFfaArea && lastInCombatMs > 0) {
 				sessionTracker.recordDeath();
 				wasInFfaArea = false;
@@ -4019,6 +4003,7 @@ public class ViruzFFABotScript extends Script
 	}
 
 	private boolean ensureStartupLoadoutReady() {
+		// Only check equipped gear once at script start, or when explicitly requested after a restock.
 		if (this.startupLoadoutChecked) {
 			return false;
 		}

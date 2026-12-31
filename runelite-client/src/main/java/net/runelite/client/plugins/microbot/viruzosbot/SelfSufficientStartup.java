@@ -11,6 +11,7 @@ import java.util.Set;
 
 import lombok.Getter;
 import net.runelite.api.Actor;
+import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GrandExchangeOffer;
 import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.Item;
@@ -547,12 +548,22 @@ public class SelfSufficientStartup {
     }
 
     private String[] gearNames() {
+        if (shouldUseBluePartyhat()) {
+            return isRanged()
+                    ? withHead(RANGED_GEAR_NAMES, BLUE_PARTYHAT_NAME)
+                    : withHead(GEAR_NAMES, BLUE_PARTYHAT_NAME);
+        }
         return isRanged()
                 ? withHead(RANGED_GEAR_NAMES, wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME)
                 : withHead(GEAR_NAMES, MAGE_HEAD_NAME);
     }
 
     private int[] gearIds() {
+        if (shouldUseBluePartyhat()) {
+            return isRanged()
+                    ? withHead(RANGED_GEAR_IDS, BLUE_PARTYHAT_ID)
+                    : withHead(GEAR_IDS, BLUE_PARTYHAT_ID);
+        }
         return isRanged()
                 ? withHead(RANGED_GEAR_IDS, wantsCoif() ? COIF_ID : LEATHER_COWL_ID)
                 : withHead(GEAR_IDS, MAGE_HEAD_ID);
@@ -578,11 +589,10 @@ public class SelfSufficientStartup {
     }
 
     private boolean shouldUseBluePartyhat() {
-        return totalLevel() >= TOTAL_LEVEL_TARGET
-                && isClanWarsReady()
-                && (Rs2Equipment.isWearing(BLUE_PARTYHAT_ID)
-                    || Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)
-                    || hasBluePartyhatInBank());
+        // Prefer blue partyhat for all combat styles whenever it is available.
+        return Rs2Equipment.isWearing(BLUE_PARTYHAT_ID)
+                || Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)
+                || hasBluePartyhatInBank();
     }
 
     private boolean wantsCoif() {
@@ -645,17 +655,20 @@ public class SelfSufficientStartup {
     }
 
     private boolean equipAdamantChainbody() {
-        return (wantsAdamantChainbody() || Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID))
+        return canEquipLevelForName(ADAMANT_CHAINBODY_NAME)
+                && (wantsAdamantChainbody() || Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID))
                 && (Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID));
     }
 
     private boolean equipGreenDhideChaps() {
-        return (wantsGreenDhides() || Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID))
+        return canEquipLevelForName(GREEN_DHIDE_CHAPS_NAME)
+                && (wantsGreenDhides() || Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID))
                 && (Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID));
     }
 
     private boolean equipGreenDhideVambraces() {
-        return (wantsGreenDhides() || Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
+        return canEquipLevelForName(GREEN_DHIDE_VAMBRACES_NAME)
+                && (wantsGreenDhides() || Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
                 && (Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID));
     }
 
@@ -760,18 +773,70 @@ public class SelfSufficientStartup {
         return Rs2Bank.count(MIND_RUNE_ID) > 0;
     }
 
+    private boolean hasMapleShortbow() {
+        return Rs2Equipment.isWearing(MAPLE_SHORTBOW_ID)
+                || Rs2Inventory.hasItem(MAPLE_SHORTBOW_ID)
+                || Rs2Inventory.hasItem("Maple shortbow")
+                || Rs2Bank.count(MAPLE_SHORTBOW_ID) > 0
+                || Rs2Bank.hasItem("Maple shortbow");
+    }
+
     private int wantBowId() {
         int ranged = rangedLvl();
-        if (ranged >= MAPLE_LONGBOW_LEVEL) return MAPLE_LONGBOW_ID;
+        boolean clanWars = isClanWarsEndgame() || isAtClanWarsArea();
+        if (ranged >= MAPLE_LONGBOW_LEVEL) {
+            // Prefer maple shortbow over maple longbow for Clan Wars whenever available.
+            if (clanWars && hasMapleShortbow()) {
+                return MAPLE_SHORTBOW_ID;
+            }
+            return MAPLE_LONGBOW_ID;
+        }
         if (ranged >= WILLOW_SHORTBOW_LEVEL) return WILLOW_SHORTBOW_ID;
         if (ranged >= OAK_SHORTBOW_LEVEL) return 843;
         return 841;
     }
 
     private boolean hasWillowOrBetterBowEquipped() {
-        return Rs2Equipment.isWearing(WILLOW_SHORTBOW_ID)
-                || Rs2Equipment.isWearing(MAPLE_LONGBOW_ID)
-                || Rs2Equipment.isWearing(MAPLE_SHORTBOW_ID);
+        return rangedBowTier(Rs2Equipment.get(EquipmentInventorySlot.WEAPON)) >= 3;
+    }
+
+    private int rangedBowTier(Rs2ItemModel weapon) {
+        return weapon == null ? 0 : rangedBowTierById(weapon.getId());
+    }
+
+    private boolean hasAcceptableRangedWeaponEquipped() {
+        int want = wantBowId();
+        if (Rs2Equipment.isWearing(want)) return false;
+        // Endgame/Clan Wars: never downgrade to a lower-level weapon when a better one is equipped.
+        if (isClanWarsEndgame() || isAtClanWarsArea()) {
+            Rs2ItemModel weapon = Rs2Equipment.get(EquipmentInventorySlot.WEAPON);
+            int equippedTier = rangedBowTier(weapon);
+            String name = weapon == null ? null : weapon.getName();
+            boolean betterThanMaple = weapon != null && equippedTier == 0
+                    && name != null && (name.toLowerCase().contains("bow") || name.toLowerCase().contains("crossbow"));
+            if (betterThanMaple) return false;
+            int wantedTier = rangedBowTierById(want);
+            if (equippedTier < wantedTier) return true;
+            // Maple shortbow is preferred over maple longbow at Clan Wars when available.
+            return want == MAPLE_SHORTBOW_ID && !Rs2Equipment.isWearing(MAPLE_SHORTBOW_ID);
+        }
+        return true;
+    }
+
+    private int rangedBowTierById(int id) {
+        switch (id) {
+            case MAPLE_SHORTBOW_ID:
+            case MAPLE_LONGBOW_ID:
+                return 4;
+            case WILLOW_SHORTBOW_ID:
+                return 3;
+            case 843: // Oak shortbow
+                return 2;
+            case 841: // Shortbow
+                return 1;
+            default:
+                return 0;
+        }
     }
 
     private String ammoToWield() {
@@ -1146,15 +1211,15 @@ public class SelfSufficientStartup {
         if (!isRanged()) {
             return false;
         }
-        if (!Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID)
+        if (canEquipLevelForName(ADAMANT_CHAINBODY_NAME) && !Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID)
                 && (Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME))) {
             return true;
         }
-        if (!Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID)
+        if (canEquipLevelForName(GREEN_DHIDE_CHAPS_NAME) && !Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID)
                 && (Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME))) {
             return true;
         }
-        return !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID)
+        return canEquipLevelForName(GREEN_DHIDE_VAMBRACES_NAME) && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID)
                 && (Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME));
     }
 
@@ -1179,13 +1244,13 @@ public class SelfSufficientStartup {
         Global.sleep(200, 350);
 
         if (isRanged()) {
-            // Always prefer optional upgrades when available in bank.
+            // Always prefer optional upgrades when available in bank (and equipable).
             withdrawOptionalRangedUpgrade(ADAMANT_CHAINBODY_NAME, ADAMANT_CHAINBODY_ID,
-                    Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME));
+                    canEquipLevelForName(ADAMANT_CHAINBODY_NAME) && (Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME)));
             withdrawOptionalRangedUpgrade(GREEN_DHIDE_CHAPS_NAME, GREEN_DHIDE_CHAPS_ID,
-                    Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME));
+                    canEquipLevelForName(GREEN_DHIDE_CHAPS_NAME) && (Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME)));
             withdrawOptionalRangedUpgrade(GREEN_DHIDE_VAMBRACES_NAME, GREEN_DHIDE_VAMBRACES_ID,
-                    Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME));
+                    canEquipLevelForName(GREEN_DHIDE_VAMBRACES_NAME) && (Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME)));
         }
 
         int[] ids = gearIds();
@@ -1196,6 +1261,13 @@ public class SelfSufficientStartup {
             }
             int id = ids[i];
             String name = names[i];
+            if (!canEquipLevelForName(name)) {
+                continue;
+            }
+            if (isRanged() && isBowName(name) && id != wantBowId()) {
+                // Never withdraw lower-level bows when a better or preferred bow is available.
+                continue;
+            }
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name)) {
                 continue;
             }
@@ -1218,7 +1290,7 @@ public class SelfSufficientStartup {
             } else {
                 int headId = isRanged() ? (wantsCoif() ? COIF_ID : LEATHER_COWL_ID) : MAGE_HEAD_ID;
                 String headName = isRanged() ? (wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME) : MAGE_HEAD_NAME;
-                if (!Rs2Equipment.isWearing(headId) && !Rs2Inventory.hasItem(headId) && !Rs2Inventory.isFull()
+                if (canEquipLevelForName(headName) && !Rs2Equipment.isWearing(headId) && !Rs2Inventory.hasItem(headId) && !Rs2Inventory.isFull()
                         && (Rs2Bank.hasItem(headId) || Rs2Bank.hasItem(headName))) {
                     Rs2Bank.withdrawX(headId, 1);
                     Global.sleepUntil(() -> Rs2Inventory.hasItem(headId), 2000);
@@ -1253,14 +1325,18 @@ public class SelfSufficientStartup {
     public List<String> missingMeleeEquippedLoadoutNames() {
         List<String> missing = new ArrayList<>();
         for (int[] slotIds : MELEE_GEAR_SLOT_IDS) {
+            boolean hasEquipableOption = false;
             boolean ok = false;
             for (int id : slotIds) {
+                if (!canEquipMeleeId(id)) continue;
+                hasEquipableOption = true;
                 if (Rs2Equipment.isWearing(id)) {
                     ok = true;
                     break;
                 }
             }
-            if (!ok) {
+            // Slots with no equipable option at current levels are not required.
+            if (hasEquipableOption && !ok) {
                 missing.add(String.valueOf(slotIds[0]));
             }
         }
@@ -1279,7 +1355,7 @@ public class SelfSufficientStartup {
             }
             boolean already = false;
             for (int id : slotIds) {
-                if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id)) {
+                if (canEquipMeleeId(id) && (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id))) {
                     already = true;
                     break;
                 }
@@ -1288,6 +1364,7 @@ public class SelfSufficientStartup {
                 continue;
             }
             for (int id : slotIds) {
+                if (!canEquipMeleeId(id)) continue;
                 if (Rs2Bank.count(id) > 0 || Rs2Bank.hasItem(id)) {
                     Rs2Bank.withdrawX(id, 1);
                     final int picked = id;
@@ -1304,7 +1381,7 @@ public class SelfSufficientStartup {
             for (int[] slotIds : MELEE_GEAR_SLOT_IDS) {
                 int toEquip = -1;
                 for (int id : slotIds) {
-                    if (Rs2Inventory.hasItem(id) && !Rs2Equipment.isWearing(id)) {
+                    if (canEquipMeleeId(id) && Rs2Inventory.hasItem(id) && !Rs2Equipment.isWearing(id)) {
                         toEquip = id;
                         break;
                     }
@@ -1322,50 +1399,102 @@ public class SelfSufficientStartup {
         }
     }
 
+    private boolean canEquipLevelForName(String name) {
+        if (name == null) return true;
+        switch (name) {
+            case "Studded body":
+                return defenceLvl() >= 20;
+            case "Studded chaps":
+                return rangedLvl() >= 30;
+            case COIF_NAME:
+                return wantsCoif();
+            case ADAMANT_CHAINBODY_NAME:
+                return defenceLvl() >= RANGED_ADAMANT_CHAINBODY_LEVEL;
+            case GREEN_DHIDE_CHAPS_NAME:
+            case GREEN_DHIDE_VAMBRACES_NAME:
+                return rangedLvl() >= RANGED_GREEN_DHIDE_LEVEL;
+            case "Maple longbow":
+            case "Maple shortbow":
+                return rangedLvl() >= MAPLE_LONGBOW_LEVEL;
+            case "Willow shortbow":
+                return rangedLvl() >= WILLOW_SHORTBOW_LEVEL;
+            case "Oak shortbow":
+                return rangedLvl() >= OAK_SHORTBOW_LEVEL;
+        }
+        return true;
+    }
+
+    private boolean canEquipMeleeId(int id) {
+        if (id == 1042 || id == 1731 || id == 4351 || id == 2922 || id == 2914) return true;
+        // Rune scimitar requires 40 Attack; Rune armour requires 40 Defence; Adamant armour 30 Defence.
+        if (id == 1333) return attackLvl() >= 40;
+        if (id == 1113 || id == 1079 || id == 1201 || id == 1185) return defenceLvl() >= 40;
+        if (id == 1123 || id == 1073 || id == 1199) return defenceLvl() >= 30;
+        return true;
+    }
+
     public List<String> missingEquippedGearNames() {
         List<String> missing = new ArrayList<>();
         if (isRanged()) {
-            if (!Rs2Equipment.isWearing(wantBowId()))
-                missing.add(gearNameForId(wantBowId()));
-            boolean adamantChainbody = equipAdamantChainbody()
-                    || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID);
-            boolean greenDhideChaps = equipGreenDhideChaps()
-                    || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID);
-            boolean greenDhideVambraces = equipGreenDhideVambraces()
-                    || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID);
+            if (hasAcceptableRangedWeaponEquipped()) {
+                int want = wantBowId();
+                String wantName = gearNameForId(want);
+                if (canEquipLevelForName(wantName)) {
+                    missing.add(wantName);
+                }
+            }
+            boolean adamantChainbody = Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID)
+                    || ((Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME))
+                        && canEquipLevelForName(ADAMANT_CHAINBODY_NAME));
+            boolean greenDhideChaps = Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID)
+                    || ((Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME))
+                        && canEquipLevelForName(GREEN_DHIDE_CHAPS_NAME));
+            boolean greenDhideVambraces = Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID)
+                    || ((Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME))
+                        && canEquipLevelForName(GREEN_DHIDE_VAMBRACES_NAME));
             for (String name : kit()) {
                 int id = gearIdForName(name);
                 if (isBowName(name)) continue;
                 if (isHeadSlotItem(id, name)) continue;
-                if (name.equals("Studded body") && (adamantChainbody || defenceLvl() < 20)) continue;
-                if (name.equals("Studded chaps") && (greenDhideChaps || rangedLvl() < 20)) continue;
+                if (!canEquipLevelForName(name)) continue;
+                if (name.equals("Studded body") && adamantChainbody) continue;
+                if (name.equals("Studded chaps") && greenDhideChaps) continue;
                 if (name.equals("Leather body") && (adamantChainbody
-                        || (defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)))) continue;
+                        || (canEquipLevelForName("Studded body") && hasGearAnywhere("Studded body", 1133)))) continue;
                 if (name.equals("Leather chaps") && (greenDhideChaps
-                        || (rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)))) continue;
+                        || (canEquipLevelForName("Studded chaps") && hasGearAnywhere("Studded chaps", 1097)))) continue;
                 if (name.equals("Leather vambraces") && greenDhideVambraces) continue;
                 if (!Rs2Equipment.isWearing(name))
                     missing.add(name);
             }
-            if (adamantChainbody && !Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID))
+            if (adamantChainbody && !Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID) && canEquipLevelForName(ADAMANT_CHAINBODY_NAME))
                 missing.add(ADAMANT_CHAINBODY_NAME);
-            if (greenDhideChaps && !Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID))
+            if (greenDhideChaps && !Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID) && canEquipLevelForName(GREEN_DHIDE_CHAPS_NAME))
                 missing.add(GREEN_DHIDE_CHAPS_NAME);
-            if (greenDhideVambraces && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
+            if (greenDhideVambraces && !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID) && canEquipLevelForName(GREEN_DHIDE_VAMBRACES_NAME))
                 missing.add(GREEN_DHIDE_VAMBRACES_NAME);
-            if (isHeadGearSatisfied())
+            if (isHeadGearSatisfied() && canEquipLevelForName(currentHeadGearName()))
                 missing.add(currentHeadGearName());
-            return missing;
+            return dedup(missing);
         }
         for (String name : kit()) {
             int id = gearIdForName(name);
             if (isHeadSlotItem(id, name)) continue;
+            if (!canEquipLevelForName(name)) continue;
             if (!Rs2Equipment.isWearing(name))
                 missing.add(name);
         }
-        if (isHeadGearSatisfied())
+        if (isHeadGearSatisfied() && canEquipLevelForName(currentHeadGearName()))
             missing.add(currentHeadGearName());
-        return missing;
+        return dedup(missing);
+    }
+
+    private List<String> dedup(List<String> names) {
+        List<String> out = new ArrayList<>();
+        for (String name : names) {
+            if (name != null && !name.isEmpty() && !out.contains(name)) out.add(name);
+        }
+        return out;
     }
 
     private String currentHeadGearName() {
@@ -1606,18 +1735,19 @@ public class SelfSufficientStartup {
         for (int i = 0; i < ids.length; i++) {
             int id = ids[i];
             String name = names[i];
+            if (!canEquipLevelForName(name)) continue;
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id))
                 continue;
             if (isBowName(name)) {
                 if (!keepRangedUpgradeBows && id != wantBowId())
                     continue;
             } else if (isRanged()) {
-                if (name.equals("Studded body") && (bankAdamantChainbody || defenceLvl() < 20)) continue;
-                if (name.equals("Studded chaps") && (bankGreenDhideChaps || rangedLvl() < 20)) continue;
+                if (name.equals("Studded body") && (bankAdamantChainbody || !canEquipLevelForName("Studded body"))) continue;
+                if (name.equals("Studded chaps") && (bankGreenDhideChaps || !canEquipLevelForName("Studded chaps"))) continue;
                 if (name.equals("Leather body") && (bankAdamantChainbody
-                        || (defenceLvl() >= 20 && (Rs2Bank.hasItem(1133) || Rs2Equipment.isWearing(1133))))) continue;
+                        || (canEquipLevelForName("Studded body") && (Rs2Bank.hasItem(1133) || Rs2Equipment.isWearing(1133))))) continue;
                 if (name.equals("Leather chaps") && (bankGreenDhideChaps
-                        || (rangedLvl() >= 20 && (Rs2Bank.hasItem(1097) || Rs2Equipment.isWearing(1097))))) continue;
+                        || (canEquipLevelForName("Studded chaps") && (Rs2Bank.hasItem(1097) || Rs2Equipment.isWearing(1097))))) continue;
                 if (name.equals("Leather vambraces") && bankGreenDhideVambraces) continue;
             }
             if (Rs2Bank.count(id) <= 0 && !Rs2Bank.hasItem(name))
@@ -2684,7 +2814,8 @@ public class SelfSufficientStartup {
     private boolean equipTrainingKitStep() {
         if (isRanged()) {
             int bow = wantBowId();
-            if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+            if (hasAcceptableRangedWeaponEquipped() && !Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)
+                    && canEquipLevelForName(gearNameForId(bow))) {
                 Rs2Inventory.interact(bow, "Wield");
                 Global.sleep(400, 700);
                 return true;
@@ -2693,12 +2824,13 @@ public class SelfSufficientStartup {
                 int id = gearIdForName(name);
                 if (isBowName(name) || isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
                     continue;
-                if (name.equals("Studded body") && (equipAdamantChainbody() || defenceLvl() < 20)) continue;
-                if (name.equals("Studded chaps") && (equipGreenDhideChaps() || rangedLvl() < 20)) continue;
+                if (!canEquipLevelForName(name)) continue;
+                if (name.equals("Studded body") && (equipAdamantChainbody() || !canEquipLevelForName("Studded body"))) continue;
+                if (name.equals("Studded chaps") && (equipGreenDhideChaps() || !canEquipLevelForName("Studded chaps"))) continue;
                 if (name.equals("Leather body") && (equipAdamantChainbody()
-                        || (defenceLvl() >= 20 && hasGearAnywhere("Studded body", 1133)))) continue;
+                        || (canEquipLevelForName("Studded body") && hasGearAnywhere("Studded body", 1133)))) continue;
                 if (name.equals("Leather chaps") && (equipGreenDhideChaps()
-                        || (rangedLvl() >= 20 && hasGearAnywhere("Studded chaps", 1097)))) continue;
+                        || (canEquipLevelForName("Studded chaps") && hasGearAnywhere("Studded chaps", 1097)))) continue;
                 if (name.equals("Leather vambraces") && equipGreenDhideVambraces()) continue;
                 Rs2Inventory.wear(name);
                 Global.sleep(400, 700);
@@ -2729,7 +2861,8 @@ public class SelfSufficientStartup {
             }
             if (!shouldUseBluePartyhat()) {
                 int headId = wantsCoif() ? COIF_ID : LEATHER_COWL_ID;
-                if (!Rs2Equipment.isWearing(headId) && Rs2Inventory.hasItem(headId)) {
+                String headName = wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME;
+                if (canEquipLevelForName(headName) && !Rs2Equipment.isWearing(headId) && Rs2Inventory.hasItem(headId)) {
                     Rs2Inventory.wear(headId);
                     Global.sleep(400, 700);
                     return true;
@@ -2746,6 +2879,7 @@ public class SelfSufficientStartup {
             int id = gearIdForName(name);
             if (isHeadSlotItem(id, name) || Rs2Equipment.isWearing(name) || !Rs2Inventory.hasItem(name))
                 continue;
+            if (!canEquipLevelForName(name)) continue;
             Rs2Inventory.wear(name);
             Global.sleep(400, 700);
             return true;
@@ -2835,7 +2969,8 @@ public class SelfSufficientStartup {
         }
         if (isRanged()) {
             int bow = wantBowId();
-            if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+            if (hasAcceptableRangedWeaponEquipped() && !Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)
+                    && canEquipLevelForName(gearNameForId(bow))) {
                 Rs2Inventory.interact(bow, "Wield");
                 Global.sleep(500, 800);
                 return;
@@ -3290,7 +3425,8 @@ public class SelfSufficientStartup {
             return;
         }
         int bow = wantBowId();
-        if (!Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)) {
+        if (hasAcceptableRangedWeaponEquipped() && !Rs2Equipment.isWearing(bow) && Rs2Inventory.hasItem(bow)
+                && canEquipLevelForName(gearNameForId(bow))) {
             log.info("[SS] TRAIN: Ranged {} - wielding bow {}", rangedLvl(), bow);
             Rs2Inventory.interact(bow, "Wield");
             Global.sleep(700, 1000);
