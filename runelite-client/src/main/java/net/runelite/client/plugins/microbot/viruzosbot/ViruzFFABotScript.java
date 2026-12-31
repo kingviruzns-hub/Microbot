@@ -427,6 +427,10 @@ public class ViruzFFABotScript extends Script
 	private TutorialIslandScript tutorialIslandScript;
 	private boolean selfSufficientStartupDecided = false;
 	private boolean selfSufficientStartupDone = false;
+	private boolean startupLoadoutChecked = false;
+	private long nextStartupLoadoutCheckMs = 0L;
+	private enum CombatLoadoutStyle { MELEE, RANGED, MAGE }
+	private CombatLoadoutStyle preferredLoadoutStyle = null;
 	private volatile boolean farmModeRequested = false;
 	private volatile boolean restockModeRequested = false;
 	private volatile boolean stopFarmModeRequested = false;
@@ -874,6 +878,9 @@ public class ViruzFFABotScript extends Script
 					sessionAnnounced = true;
 					sendDiscordEmbed("✅ Script started");
 				}
+				if (ensureStartupLoadoutReady()) {
+					return;
+				}
 				if (runSelfSufficientStartupIfNeeded()) {
 					return;
 				}
@@ -1161,6 +1168,25 @@ public class ViruzFFABotScript extends Script
 		sendDiscordEmbed("Returning to Ferox Enclave via Clan Wars minigame teleport");
 	}
 
+	private boolean hasRequiredFfaGearEquipped() {
+		if (this.preferredLoadoutStyle == null) {
+			this.preferredLoadoutStyle = determinePreferredLoadoutStyle();
+		}
+		SelfSufficientStartup ss = this.selfSufficientStartup;
+		if (this.preferredLoadoutStyle == CombatLoadoutStyle.RANGED) {
+			ss.setTrainingStyle(SelfSufficientStartup.TrainingStyle.RANGED);
+			return !ss.missingEquippedGearNames().isEmpty()
+					|| (!Rs2Equipment.isWearing(MITHRIL_ARROW_ID) && !Rs2Equipment.isWearing(884));
+		}
+		if (this.preferredLoadoutStyle == CombatLoadoutStyle.MAGE) {
+			ss.setTrainingStyle(SelfSufficientStartup.TrainingStyle.MAGE);
+			return !ss.missingEquippedGearNames().isEmpty() || (!ss.hasMageSupplies() && !Rs2Inventory.hasItem("Mind rune"));
+		}
+		return !ss.missingMeleeEquippedLoadoutNames().isEmpty();
+	}
+
+
+
 	private boolean handleFeroxTeleport() {
 		if (!this.feroxTeleportPending) {
 			return false;
@@ -1439,6 +1465,11 @@ public class ViruzFFABotScript extends Script
 		if (this.currentArea == null) {
 			this.status = "No location selected";
 			if (this.AT_LOBBY.contains(tile)) {
+				if (hasRequiredFfaGearEquipped()) {
+					this.startupLoadoutChecked = false;
+					this.nextStartupLoadoutCheckMs = 0L;
+					return;
+				}
 				if (this.forcedBreakPending) {
 					this.forcedBreakPending = false;
 					this.takeForcedBreak();
@@ -1449,6 +1480,11 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 		} else if (this.AT_LOBBY.contains(tile)) {
+			if (hasRequiredFfaGearEquipped()) {
+				this.startupLoadoutChecked = false;
+				this.nextStartupLoadoutCheckMs = 0L;
+				return;
+			}
 			if (wasInFfaArea && lastInCombatMs > 0) {
 				sessionTracker.recordDeath();
 				wasInFfaArea = false;
@@ -3965,6 +4001,198 @@ public class ViruzFFABotScript extends Script
 					&& Rs2Player.getRealSkillLevel(Skill.DEFENCE) >= SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD;
 		}
 		return getTotalLevel() > SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD;
+	}
+
+	private CombatLoadoutStyle determinePreferredLoadoutStyle() {
+		int attack = Rs2Player.getRealSkillLevel(Skill.ATTACK);
+		int strength = Rs2Player.getRealSkillLevel(Skill.STRENGTH);
+		int ranged = Rs2Player.getRealSkillLevel(Skill.RANGED);
+		int magic = Rs2Player.getRealSkillLevel(Skill.MAGIC);
+		int melee = (attack + strength) / 2;
+		if (ranged >= melee && ranged >= magic) {
+			return CombatLoadoutStyle.RANGED;
+		}
+		if (magic >= melee) {
+			return CombatLoadoutStyle.MAGE;
+		}
+		return CombatLoadoutStyle.MELEE;
+	}
+
+	private boolean ensureStartupLoadoutReady() {
+		if (this.startupLoadoutChecked) {
+			return false;
+		}
+		if (!Rs2Player.hasCompletedTutorialIsland()) {
+			return false;
+		}
+		if (isPlayerInCombat(Rs2Player.getLocalPlayer())) {
+			this.status = "Startup loadout: waiting for combat to end";
+			return true;
+		}
+		if (this.preferredLoadoutStyle == null) {
+			this.preferredLoadoutStyle = determinePreferredLoadoutStyle();
+			this.log("Startup loadout: selected " + this.preferredLoadoutStyle
+					+ " (Atk=" + Rs2Player.getRealSkillLevel(Skill.ATTACK)
+					+ ", Str=" + Rs2Player.getRealSkillLevel(Skill.STRENGTH)
+					+ ", Def=" + Rs2Player.getRealSkillLevel(Skill.DEFENCE)
+					+ ", Rng=" + Rs2Player.getRealSkillLevel(Skill.RANGED)
+					+ ", Mag=" + Rs2Player.getRealSkillLevel(Skill.MAGIC) + ")");
+		}
+
+		switch (this.preferredLoadoutStyle) {
+			case RANGED:
+				return ensureRangedStartupLoadout();
+			case MAGE:
+				return ensureMageStartupLoadout();
+			case MELEE:
+			default:
+				return ensureMeleeStartupLoadout();
+		}
+	}
+
+	private boolean ensureRangedStartupLoadout() {
+		SelfSufficientStartup ss = this.selfSufficientStartup;
+		ss.setTrainingStyle(SelfSufficientStartup.TrainingStyle.RANGED);
+		ss.equipOwnedGearFromInventory();
+		List<String> missing = ss.missingGearNames();
+		boolean needsBank = !missing.isEmpty() || ss.hasUnwornRangedUpgradeAvailable();
+		if (!needsBank) {
+			this.startupLoadoutChecked = true;
+			this.status = "Startup loadout ready (RANGED)";
+			this.log("Startup loadout: ranged gear and ammo already equipped/owned");
+			return false;
+		}
+
+		if (System.currentTimeMillis() < this.nextStartupLoadoutCheckMs) {
+			this.status = "Startup loadout: waiting before bank retry";
+			return true;
+		}
+
+		this.status = "Startup loadout: banking for ranged gear";
+		if (!Rs2Bank.isOpen()) {
+			Rs2Bank.walkToBankAndUseBank();
+			if (!Global.sleepUntil(Rs2Bank::isOpen, 8000)) {
+				this.log("Startup loadout: failed to open bank for ranged setup");
+				this.nextStartupLoadoutCheckMs = System.currentTimeMillis() + 3000L;
+				return true;
+			}
+		}
+
+		// Equip what we already have, then withdraw missing/upgrades.
+		ss.equipOwnedGearFromInventory();
+		ss.withdrawLoadoutFromBank();
+		Global.sleep(250, 450);
+		ss.equipOwnedGearFromInventory();
+		boolean equippedMithril = ss.equipFfaAmmoIfPresent();
+		missing = ss.missingGearNames();
+		boolean ammoMissing = ss.mithrilArrows() <= 0 && !Rs2Equipment.isWearing(MITHRIL_ARROW_ID) && !Rs2Equipment.isWearing(884);
+		boolean stillMissing = !missing.isEmpty() || (ammoMissing && !equippedMithril);
+
+		if (Rs2Bank.isOpen()) {
+			Rs2Bank.closeBank();
+			Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+		}
+
+		if (stillMissing) {
+			this.startupLoadoutChecked = true;
+			this.selfSufficientStartupDecided = true;
+			this.selfSufficientStartupDone = false;
+			this.selfSufficientStartup.reset();
+			this.selfSufficientStartup.setTrainingStyle(SelfSufficientStartup.TrainingStyle.RANGED);
+			this.selfSufficientStartup.detectAndSetPhase();
+			this.status = "Startup loadout incomplete - running self-sufficient ranged setup";
+			this.log("Startup loadout: missing ranged gear/ammo " + missing + " - falling back to self-sufficient startup");
+			return false;
+		}
+
+		this.startupLoadoutChecked = true;
+		this.status = "Startup loadout ready (RANGED)";
+		this.log("Startup loadout: ranged gear equipped from bank");
+		return false;
+	}
+
+	private boolean ensureMageStartupLoadout() {
+		SelfSufficientStartup ss = this.selfSufficientStartup;
+		ss.setTrainingStyle(SelfSufficientStartup.TrainingStyle.MAGE);
+		List<String> missing = ss.missingGearNames();
+		boolean hasRunes = ss.hasMageSupplies() || Rs2Inventory.hasItem("Mind rune");
+		if (missing.isEmpty() && hasRunes) {
+			this.startupLoadoutChecked = true;
+			this.status = "Startup loadout ready (MAGE)";
+			this.log("Startup loadout: mage gear and runes already equipped/owned");
+			return false;
+		}
+		this.status = "Startup loadout: banking for mage gear";
+		if (!Rs2Bank.isOpen()) {
+			Rs2Bank.walkToBankAndUseBank();
+			if (!Global.sleepUntil(Rs2Bank::isOpen, 8000)) {
+				this.nextStartupLoadoutCheckMs = System.currentTimeMillis() + 3000L;
+				return true;
+			}
+		}
+		ss.equipOwnedGearFromInventory();
+		ss.withdrawLoadoutFromBank();
+		ss.withdrawMageRunesFromBankIfAvailable();
+		Global.sleep(250, 450);
+		ss.equipOwnedGearFromInventory();
+		if (Rs2Bank.isOpen()) {
+			Rs2Bank.closeBank();
+			Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+		}
+		missing = ss.missingGearNames();
+		if (!missing.isEmpty() || !ss.hasMageSupplies()) {
+			this.startupLoadoutChecked = true;
+			this.selfSufficientStartupDecided = true;
+			this.selfSufficientStartupDone = false;
+			this.selfSufficientStartup.reset();
+			this.selfSufficientStartup.setTrainingStyle(SelfSufficientStartup.TrainingStyle.MAGE);
+			this.selfSufficientStartup.detectAndSetPhase();
+			this.status = "Startup loadout incomplete - running self-sufficient mage setup";
+			this.log("Startup loadout: missing mage gear/runes " + missing + " - falling back to self-sufficient startup");
+			return false;
+		}
+		this.startupLoadoutChecked = true;
+		this.status = "Startup loadout ready (MAGE)";
+		this.log("Startup loadout: mage gear equipped from bank");
+		return false;
+	}
+
+	private boolean ensureMeleeStartupLoadout() {
+		SelfSufficientStartup ss = this.selfSufficientStartup;
+		ss.equipOwnedMeleeGearFromInventory();
+		List<String> missing = ss.missingMeleeEquippedLoadoutNames();
+		if (missing.isEmpty()) {
+			this.startupLoadoutChecked = true;
+			this.status = "Startup loadout ready (MELEE)";
+			this.log("Startup loadout: melee gear already equipped");
+			return false;
+		}
+		this.status = "Startup loadout: banking for melee gear";
+		if (!Rs2Bank.isOpen()) {
+			Rs2Bank.walkToBankAndUseBank();
+			if (!Global.sleepUntil(Rs2Bank::isOpen, 8000)) {
+				this.nextStartupLoadoutCheckMs = System.currentTimeMillis() + 3000L;
+				return true;
+			}
+		}
+		ss.withdrawMeleeLoadoutFromBank();
+		Global.sleep(250, 450);
+		ss.equipOwnedMeleeGearFromInventory();
+		if (Rs2Bank.isOpen()) {
+			Rs2Bank.closeBank();
+			Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+		}
+		missing = ss.missingMeleeEquippedLoadoutNames();
+		if (!missing.isEmpty()) {
+			this.startupLoadoutChecked = true;
+			// No melee self-sufficient builder exists; continue with best effort.
+			this.log("Startup loadout: melee gear still missing " + missing + " - continuing with available gear");
+			return false;
+		}
+		this.startupLoadoutChecked = true;
+		this.status = "Startup loadout ready (MELEE)";
+		this.log("Startup loadout: melee gear equipped from bank");
+		return false;
 	}
 
 	private void setNextPreventLogout() {

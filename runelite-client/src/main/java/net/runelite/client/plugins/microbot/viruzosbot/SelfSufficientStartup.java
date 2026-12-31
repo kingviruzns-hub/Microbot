@@ -645,17 +645,17 @@ public class SelfSufficientStartup {
     }
 
     private boolean equipAdamantChainbody() {
-        return wantsAdamantChainbody()
+        return (wantsAdamantChainbody() || Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID))
                 && (Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID));
     }
 
     private boolean equipGreenDhideChaps() {
-        return wantsGreenDhides()
+        return (wantsGreenDhides() || Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID))
                 && (Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID));
     }
 
     private boolean equipGreenDhideVambraces() {
-        return wantsGreenDhides()
+        return (wantsGreenDhides() || Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID))
                 && (Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID));
     }
 
@@ -714,7 +714,7 @@ public class SelfSufficientStartup {
         return Rs2Player.getRealSkillLevel(Skill.DEFENCE);
     }
 
-    private int mindRunes() {
+    public int mindRunes() {
         return qtyOf(MIND_RUNE_ID, MIND_RUNE_NAME);
     }
 
@@ -722,15 +722,15 @@ public class SelfSufficientStartup {
         return qtyOf(WATER_RUNE_ID, WATER_RUNE_NAME);
     }
 
-    private int ironArrows() {
+    public int ironArrows() {
         return qtyOf(IRON_ARROW_ID, IRON_ARROW_NAME);
     }
 
-    private int mithrilArrows() {
+    public int mithrilArrows() {
         return qtyOf(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME);
     }
 
-    private boolean hasAmmo() {
+    public boolean hasAmmo() {
         if (usesMithrilArrowsOnly() && hasMithrilArrows())
             return mithrilArrows() > 0;
         return ironArrows() > 0 || mithrilArrows() > 0;
@@ -740,7 +740,7 @@ public class SelfSufficientStartup {
         return isRanged() ? hasAmmo() : hasMageSupplies();
     }
 
-    private boolean hasMageSupplies() {
+    public boolean hasMageSupplies() {
         return mindRunes() > 0;
     }
 
@@ -1108,7 +1108,7 @@ public class SelfSufficientStartup {
         return !Rs2Equipment.isWearing(MAGE_HEAD_ID);
     }
 
-    private boolean allGearEquipped() {
+    public boolean allGearEquipped() {
         return missingGearNames().isEmpty();
     }
 
@@ -1128,7 +1128,7 @@ public class SelfSufficientStartup {
         }
     }
 
-    private List<String> missingGearNames() {
+    public List<String> missingGearNames() {
         List<String> missing = missingEquippedGearNames();
         if (isRanged()) {
             if (usesMithrilArrowsOnly() && hasMithrilArrows()) {
@@ -1142,7 +1142,187 @@ public class SelfSufficientStartup {
         return missing;
     }
 
-    private List<String> missingEquippedGearNames() {
+    public boolean hasUnwornRangedUpgradeAvailable() {
+        if (!isRanged()) {
+            return false;
+        }
+        if (!Rs2Equipment.isWearing(ADAMANT_CHAINBODY_ID)
+                && (Rs2Inventory.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME))) {
+            return true;
+        }
+        if (!Rs2Equipment.isWearing(GREEN_DHIDE_CHAPS_ID)
+                && (Rs2Inventory.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME))) {
+            return true;
+        }
+        return !Rs2Equipment.isWearing(GREEN_DHIDE_VAMBRACES_ID)
+                && (Rs2Inventory.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME));
+    }
+
+    public boolean equipFfaAmmoIfPresent() {
+        equipFfaAmmoIfNeeded();
+        return Rs2Equipment.isWearing(MITHRIL_ARROW_ID) || Rs2Equipment.isWearing(IRON_ARROW_ID);
+    }
+
+    public void equipOwnedGearFromInventory() {
+        for (int i = 0; i < 40; i++) {
+            if (!equipTrainingKitStep()) {
+                break;
+            }
+        }
+    }
+
+    public void withdrawLoadoutFromBank() {
+        if (!Rs2Bank.isOpen()) {
+            return;
+        }
+        Rs2Bank.setWithdrawAsItem();
+        Global.sleep(200, 350);
+
+        if (isRanged()) {
+            // Always prefer optional upgrades when available in bank.
+            withdrawOptionalRangedUpgrade(ADAMANT_CHAINBODY_NAME, ADAMANT_CHAINBODY_ID,
+                    Rs2Bank.hasItem(ADAMANT_CHAINBODY_ID) || Rs2Bank.hasItem(ADAMANT_CHAINBODY_NAME));
+            withdrawOptionalRangedUpgrade(GREEN_DHIDE_CHAPS_NAME, GREEN_DHIDE_CHAPS_ID,
+                    Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_ID) || Rs2Bank.hasItem(GREEN_DHIDE_CHAPS_NAME));
+            withdrawOptionalRangedUpgrade(GREEN_DHIDE_VAMBRACES_NAME, GREEN_DHIDE_VAMBRACES_ID,
+                    Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_ID) || Rs2Bank.hasItem(GREEN_DHIDE_VAMBRACES_NAME));
+        }
+
+        int[] ids = gearIds();
+        String[] names = gearNames();
+        for (int i = 0; i < ids.length; i++) {
+            if (Rs2Inventory.isFull()) {
+                break;
+            }
+            int id = ids[i];
+            String name = names[i];
+            if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name)) {
+                continue;
+            }
+            if (isHeadSlotItem(id, name)) {
+                continue;
+            }
+            if (!Rs2Bank.hasItem(id) && !Rs2Bank.hasItem(name)) {
+                continue;
+            }
+            Rs2Bank.withdrawX(id, 1);
+            Global.sleepUntil(() -> Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name), 2000);
+        }
+
+        if (!Rs2Inventory.isFull()) {
+            if (shouldUseBluePartyhat() && !Rs2Equipment.isWearing(BLUE_PARTYHAT_ID)
+                    && !Rs2Inventory.hasItem(BLUE_PARTYHAT_ID)
+                    && (Rs2Bank.hasItem(BLUE_PARTYHAT_ID) || Rs2Bank.hasItem(BLUE_PARTYHAT_NAME))) {
+                Rs2Bank.withdrawX(BLUE_PARTYHAT_ID, 1);
+                Global.sleepUntil(() -> Rs2Inventory.hasItem(BLUE_PARTYHAT_ID), 2000);
+            } else {
+                int headId = isRanged() ? (wantsCoif() ? COIF_ID : LEATHER_COWL_ID) : MAGE_HEAD_ID;
+                String headName = isRanged() ? (wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME) : MAGE_HEAD_NAME;
+                if (!Rs2Equipment.isWearing(headId) && !Rs2Inventory.hasItem(headId) && !Rs2Inventory.isFull()
+                        && (Rs2Bank.hasItem(headId) || Rs2Bank.hasItem(headName))) {
+                    Rs2Bank.withdrawX(headId, 1);
+                    Global.sleepUntil(() -> Rs2Inventory.hasItem(headId), 2000);
+                }
+            }
+        }
+
+        if (isRanged()) {
+            withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, mithrilArrowTarget());
+            if (!usesMithrilArrowsOnly() || mithrilArrows() <= 0) {
+                withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
+            }
+        }
+    }
+
+    public void withdrawMageRunesFromBankIfAvailable() {
+        if (!Rs2Bank.isOpen() || isRanged()) {
+            return;
+        }
+        withdrawSupplyFromBank(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
+        if (!isMageClanWarsEndgame()) {
+            withdrawSupplyFromBank(WATER_RUNE_ID, WATER_RUNE_NAME, WATER_RUNE_TARGET);
+        }
+        if (magicLvl() >= WATER_BOLT_MAGIC_LEVEL) {
+            withdrawSupplyFromBank(CHAOS_RUNE_ID, CHAOS_RUNE_NAME, CHAOS_RUNE_TARGET);
+        }
+        if (magicLvl() >= TELEKINETIC_GRAB_MAGIC_LEVEL) {
+            withdrawSupplyFromBank(LAW_RUNE_ID, LAW_RUNE_NAME, LAW_RUNE_TARGET);
+        }
+    }
+
+    public List<String> missingMeleeEquippedLoadoutNames() {
+        List<String> missing = new ArrayList<>();
+        for (int[] slotIds : MELEE_GEAR_SLOT_IDS) {
+            boolean ok = false;
+            for (int id : slotIds) {
+                if (Rs2Equipment.isWearing(id)) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) {
+                missing.add(String.valueOf(slotIds[0]));
+            }
+        }
+        return missing;
+    }
+
+    public void withdrawMeleeLoadoutFromBank() {
+        if (!Rs2Bank.isOpen()) {
+            return;
+        }
+        Rs2Bank.setWithdrawAsItem();
+        Global.sleep(200, 350);
+        for (int[] slotIds : MELEE_GEAR_SLOT_IDS) {
+            if (Rs2Inventory.isFull()) {
+                break;
+            }
+            boolean already = false;
+            for (int id : slotIds) {
+                if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id)) {
+                    already = true;
+                    break;
+                }
+            }
+            if (already) {
+                continue;
+            }
+            for (int id : slotIds) {
+                if (Rs2Bank.count(id) > 0 || Rs2Bank.hasItem(id)) {
+                    Rs2Bank.withdrawX(id, 1);
+                    final int picked = id;
+                    Global.sleepUntil(() -> Rs2Inventory.hasItem(picked), 2000);
+                    break;
+                }
+            }
+        }
+    }
+
+    public void equipOwnedMeleeGearFromInventory() {
+        for (int i = 0; i < 30; i++) {
+            boolean equippedAny = false;
+            for (int[] slotIds : MELEE_GEAR_SLOT_IDS) {
+                int toEquip = -1;
+                for (int id : slotIds) {
+                    if (Rs2Inventory.hasItem(id) && !Rs2Equipment.isWearing(id)) {
+                        toEquip = id;
+                        break;
+                    }
+                }
+                if (toEquip != -1) {
+                    Rs2Inventory.wear(toEquip);
+                    Global.sleep(300, 600);
+                    equippedAny = true;
+                    break;
+                }
+            }
+            if (!equippedAny) {
+                break;
+            }
+        }
+    }
+
+    public List<String> missingEquippedGearNames() {
         List<String> missing = new ArrayList<>();
         if (isRanged()) {
             if (!Rs2Equipment.isWearing(wantBowId()))
@@ -1476,7 +1656,7 @@ public class SelfSufficientStartup {
         }
     }
 
-    private void withdrawSupplyFromBank(int id, String name, int target) {
+    public void withdrawSupplyFromBank(int id, String name, int target) {
         if (!Rs2Bank.isOpen())
             return;
         int have = qtyOf(id, name);

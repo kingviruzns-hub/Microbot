@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @SuppressWarnings("unused")
 @PluginDescriptor(
         name = PluginDescriptor.Default + "ViruzOsBot",
-        description = "BluePhats FFA Bot",
+        description = "Viruz OldSchool Runescape Bot",
         tags = {"microbot", "pvp", "clanwars", "minigame", "viruz"},
         enabledByDefault = false,
         authors = {"Viruz Scripts, O12"},
