@@ -83,7 +83,7 @@ import static java.nio.file.Paths.get;
 public class ViruzFFABotScript extends Script
 {
 	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ViruzFFABotScript.class);
-	static final String VERSION = "1.0.59";
+	static final String VERSION = "1.0.61";
 
 	private static final int SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD = 120;
 	private static final int SELF_SUFFICIENT_COMBAT_LEVEL_THRESHOLD = 40;
@@ -108,6 +108,10 @@ public class ViruzFFABotScript extends Script
 		this.lureMultiEnabled = config.lureMulti();
 		this.noDragEnabled = config.noDrag();
 		this.dragModeEnabled = config.dragMode();
+		this.multiDelayEnabled = config.multiDelay();
+		if (!this.multiDelayEnabled) {
+			this.lobbyMultiDelayUntilMs = 0L;
+		}
 		if (!this.dragModeEnabled) {
 			resetDragMode();
 		}
@@ -203,7 +207,13 @@ public class ViruzFFABotScript extends Script
 	private static final String MITHRIL_ARROW = "Mithril arrow";
 	private static final int MITHRIL_ARROW_ID = 888;
 	private final WorldArea AT_LOBBY = new WorldArea(3128, 3625, 7, 7, 0);
+	private final WorldArea FEROX_ENCLAVE = new WorldArea(3125, 3615, 35, 35, 0);
 	private final WorldArea SAFE_ZONE = new WorldArea(3318, 4748, 21, 12, 0);
+	private static final int CLANWARS_FFAEXIT_OBJECT_ID = 26646;
+	private static final WorldPoint FFA_EXIT_PORTAL_TILE = new WorldPoint(3327, 4751, 0);
+	private static final int LOW_RUN_ENERGY_PERCENT = 25;
+	private static final int ENERGY_REFRESH_MIN_PERCENT = 90;
+	private static final long ENERGY_REFRESH_TIMEOUT_MS = 3L * 60L * 1000L;
 	private final WorldArea IN_FFA = new WorldArea(3274, 4760, 106, 94, 0);
 	private final WorldArea STUCK = new WorldArea(3126, 3618, 18, 9, 1);
 	private final WorldArea FREE_ROAM_AREA = new WorldArea(3274, 4760, 77, 92, 0);
@@ -299,6 +309,8 @@ public class ViruzFFABotScript extends Script
 	long performanceStreakEndTime = 0L;
 	private double performanceStreakBoost = 0.0;
 	private boolean forcedBreakPending = false;
+	private boolean multiDelayEnabled = false;
+	private long lobbyMultiDelayUntilMs = 0L;
 	private long nextFatigueCheck = System.currentTimeMillis() + 60000;
 	private long nextUltradianUpdateMs = System.currentTimeMillis() + Rs2Random.between(600000, 1200000);
 	private long fatigueSpikeCheckTime = System.currentTimeMillis() + 180000;
@@ -355,8 +367,16 @@ public class ViruzFFABotScript extends Script
 	private boolean dragForceAttack = false;
 	private long dragReturnStartedAtMs = 0L;
 	private WorldPoint dragReturnTile = null;
+	private long dragCameraPanAtMs = 0L;
+	private int dragCameraPanStep = 0;
 	private String lastSelfInitiatedAttackKey = null;
 	private long lastSelfInitiatedAttackMs = 0L;
+
+	private enum EnergyRefreshPhase { NONE, EXIT_FFA, USE_POOL, WAIT_ENERGY, ENTER_PORTAL }
+
+	private EnergyRefreshPhase energyRefreshPhase = EnergyRefreshPhase.NONE;
+	private long energyRefreshStartedAtMs = 0L;
+	private long energyRefreshNextStepAtMs = 0L;
 
 	@Setter
     private ViruzFFABotConfig config;
@@ -435,6 +455,8 @@ public class ViruzFFABotScript extends Script
 	private static final long MAX_SESSION_MS = 5L * 60L * 60L * 1000L;
 	private static final long FORCED_BREAK_MIN_MS = 5L * 60L * 1000L;
 	private static final long FORCED_BREAK_MAX_MS = 15L * 60L * 1000L;
+	private static final long MULTI_DELAY_MIN_MS = 5L * 60L * 1000L;
+	private static final long MULTI_DELAY_MAX_MS = 10L * 60L * 1000L;
 	private static final long MIN_BREAK_INTERVAL_MS = 2L * 60L * 60L * 1000L;
 	private static final long ANTIBAN_MIN_INTERVAL_MS = 120_000L;
 	private static final long ANTIBAN_MAX_INTERVAL_MS = 300_000L;
@@ -875,6 +897,10 @@ public class ViruzFFABotScript extends Script
 	@Override
 	public void shutdown() {
 		resetDragMode();
+		this.lobbyMultiDelayUntilMs = 0L;
+		this.energyRefreshPhase = EnergyRefreshPhase.NONE;
+		this.energyRefreshStartedAtMs = 0L;
+		this.energyRefreshNextStepAtMs = 0L;
 		stopTutorialIsland();
 		saveTrackerInfo();
 		sendDiscordEmbed("🛑 Stopped script");
@@ -992,6 +1018,10 @@ public class ViruzFFABotScript extends Script
 		loadLureDragSet();
 		ensureAutoRetaliateOff();
 		this.sessionStartMs = System.currentTimeMillis();
+		this.lobbyMultiDelayUntilMs = 0L;
+		this.energyRefreshPhase = EnergyRefreshPhase.NONE;
+		this.energyRefreshStartedAtMs = 0L;
+		this.energyRefreshNextStepAtMs = 0L;
 		this.nextAntiBanAtMs = System.currentTimeMillis() + Rs2Random.between(120000, 240000);
 		this.nextAttackListReloadAtMs = System.currentTimeMillis() + ATTACK_LIST_RELOAD_INTERVAL_MS;
 		this.nextMindRuneCheckMs = System.currentTimeMillis() + 10L * 60L * 1000L;
@@ -1202,7 +1232,19 @@ public class ViruzFFABotScript extends Script
 			if (localPlayer == null) return;
 			WorldPoint localTile = localPlayer.getWorldLocation();
 			if (localTile == null) return;
+			if (this.IN_FFA.contains(localTile) && !this.SAFE_ZONE.contains(localTile)) {
+				wasInFfaArea = true;
+				if (isPlayerInCombat(localPlayer)) {
+					lastInCombatMs = System.currentTimeMillis();
+				}
+			}
+			if (handleLobbyMultiDelay(localTile)) {
+				return;
+			}
 			if (handleFeroxTeleport()) {
+				return;
+			}
+			if (handleLowEnergyRefresh(localPlayer, localTile)) {
 				return;
 			}
 			if (handleDragMode()) {
@@ -1229,7 +1271,9 @@ public class ViruzFFABotScript extends Script
 				this.handleDistraction(inFfaArena);
 			}
 
-			if (this.shouldLookAround() && !isPlayerInCombat(localPlayer) && this.isAtDesignatedArea(localPlayer)) {
+			if (this.shouldLookAround() && !isPlayerInCombat(localPlayer) && this.isAtDesignatedArea(localPlayer)
+					&& this.dragPhase == DragPhase.NONE && this.energyRefreshPhase == EnergyRefreshPhase.NONE
+					&& this.lobbyMultiDelayUntilMs <= 0L) {
 				this.lookAround();
 			}
 
@@ -1408,6 +1452,7 @@ public class ViruzFFABotScript extends Script
 				wasInFfaArea = false;
 				lastInCombatMs = 0L;
 				this.equipMithrilArrowsFromInventoryIfPresent();
+				this.startLobbyMultiDelay();
 			}
 			if (this.forcedBreakPending) {
 				this.forcedBreakPending = false;
@@ -1896,17 +1941,17 @@ public class ViruzFFABotScript extends Script
 	private void rotateCameraTo(int yawDegrees, int pitch) {
 		int yawUnits = (int) Math.round(normalizeYaw(yawDegrees) * (2048 / 360.0)) % 2048;
 		int clampedPitch = Math.max(128, Math.min(383, pitch));
-		Rs2Camera.setYaw(yawUnits);
-		Rs2Camera.setPitch(clampedPitch);
+		Rs2Camera.setYawInstant(yawUnits);
+		Rs2Camera.setPitchInstant(clampedPitch);
 	}
 
 	private int getYawToFace(WorldPoint target) {
 		WorldPoint current = getLocalPlayerLocation();
 		if (current == null || target == null) return getCameraYawDegrees();
-		double dx = target.getX() - current.getX();
-		double dy = target.getY() - current.getY();
-		double angleToTarget = Math.toDegrees(Math.atan2(dy, dx));
-		return normalizeYaw(90 - (int) Math.round(angleToTarget));
+		// Matches Rs2Camera.getTileAngle(): camera yaw needed to look toward the target tile.
+		double angleToTarget = Math.toDegrees(Math.atan2(
+				target.getY() - current.getY(), target.getX() - current.getX()));
+		return normalizeYaw((int) Math.round(angleToTarget) - 90);
 	}
 
 	private int getPitchForTile(Actor target) {
@@ -2162,32 +2207,26 @@ public class ViruzFFABotScript extends Script
 		int desiredYaw = getYawToFace(targetTile);
 		int desiredPitch = Math.max(128, Math.min(383, this.getPitchForTile(target)));
 		this.status = "Rotating camera to " + target.getName();
-		int steps = Rs2Random.between(2, 3);
-		for (int i = 1; i <= steps; i++) {
-			double progress = i / (double) steps;
-			int yawDiff = this.shortestYawDiff(getCameraYawDegrees(), desiredYaw);
-			int pitchDiff = desiredPitch - Rs2Camera.getPitch();
-			int nextYaw = this.normalizeYaw(getCameraYawDegrees() + (int) (yawDiff * progress) + Rs2Random.between(-2, 2));
-			int nextPitch = Math.max(128, Math.min(383, Rs2Camera.getPitch() + (int) (pitchDiff * progress) + Rs2Random.between(-2, 2)));
-			rotateCameraTo(nextYaw, nextPitch);
-			this.sleepCombat(35, 100);
-		}
 		rotateCameraTo(desiredYaw, desiredPitch);
-		this.sleepCombat(25, 80);
-		if (isPlayerOnScreen(target)) return true;
-		int[] corrections = {10, -10, 20, -20};
-		for (int correction : corrections) {
-			rotateCameraTo(this.normalizeYaw(desiredYaw + correction), desiredPitch);
-			this.sleepCombat(20, 55);
-			if (isPlayerOnScreen(target)) return true;
-		}
-		return false;
+		this.sleepCombat(350, 550);
+		return isPlayerOnScreen(target);
 	}
 
-	private int shortestYawDiff(int from, int to) {
-		int diff = ((to - from) % 360 + 360) % 360;
-		if (diff > 180) diff -= 360;
-		return diff;
+	private void panCameraForDragMode(Actor target, WorldPoint targetTile) {
+		long now = System.currentTimeMillis();
+		if (now < this.dragCameraPanAtMs) return;
+		this.dragCameraPanAtMs = now + Rs2Random.between(700, 1000);
+		if (targetTile == null) return;
+		int baseYaw = getYawToFace(targetTile);
+		// First try one clean turn toward the target. If that does not reveal it, sweep calmly
+		// in a single direction instead of oscillating left/right on every drag tick.
+		int yaw = this.dragCameraPanStep == 0
+				? baseYaw
+				: normalizeYaw(baseYaw + this.dragCameraPanStep * 45);
+		this.dragCameraPanStep = (this.dragCameraPanStep + 1) % 8;
+		int pitch = Math.max(128, Math.min(383, this.getPitchForTile(target)));
+		this.status = "Drag-Mode: panning camera for " + (target == null ? "target" : target.getName());
+		rotateCameraTo(yaw, pitch);
 	}
 
 	private int normalizeYaw(int yaw) {
@@ -2718,7 +2757,14 @@ public class ViruzFFABotScript extends Script
 		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
 		if (!playerExists(local)) return;
 		WorldPoint localTile = local.getWorldLocation();
-		if (isDragStartLocationAllowed(localTile)) return;
+		if (localTile == null || localTile.getPlane() != 0
+				|| this.AT_LOBBY.contains(localTile) || this.SAFE_ZONE.contains(localTile)
+				|| !this.IN_FFA.contains(localTile)) return;
+		boolean activeDrag = this.dragPhase != DragPhase.NONE;
+		if (!activeDrag && isDragStartLocationAllowed(localTile)) return;
+		// If we are already dragging someone who is attacking us, stay on them instead of
+		// switching back and forth between multiple attackers each tick.
+		if (activeDrag && this.isTargetRetaliating(findDragTarget(), local)) return;
 		Player localPlayer = local.getPlayer();
 		if (localPlayer == null) return;
 
@@ -2739,13 +2785,16 @@ public class ViruzFFABotScript extends Script
 			String key = normalizeActorName(candidate.getName());
 			if (player == null || key.isEmpty()) continue;
 			if (this.clanMembers.contains(key) || this.bluePhatNames.contains(key)) continue;
-			if (key.equals(this.lastSelfInitiatedAttackKey)
+			if (activeDrag && key.equals(this.dragTargetKey)) continue;
+			if (!activeDrag && key.equals(this.lastSelfInitiatedAttackKey)
 					&& (now - this.lastSelfInitiatedAttackMs < DRAG_SELF_ATTACK_RETALIATION_MS
 							|| !this.notInteractingWith(key))) {
 				continue;
 			}
-			Long cooldownUntil = this.targetCooldownUntilMs.get(key);
-			if (cooldownUntil != null && now < cooldownUntil) continue;
+			if (!activeDrag) {
+				Long cooldownUntil = this.targetCooldownUntilMs.get(key);
+				if (cooldownUntil != null && now < cooldownUntil) continue;
+			}
 
 			WorldPoint attackerTile = candidate.getWorldLocation();
 			if (attackerTile == null || attackerTile.getPlane() != 0) continue;
@@ -2768,11 +2817,7 @@ public class ViruzFFABotScript extends Script
 			}
 			return false;
 		}
-		if (this.dragPhase == DragPhase.NONE
-				|| this.dragPhase == DragPhase.RETURN
-				|| this.dragPhase == DragPhase.TO_SAFE_ZONE) {
-			tryStartDragFromAttacker();
-		}
+		tryStartDragFromAttacker();
 		if (this.dragPhase == DragPhase.NONE) {
 			return false;
 		}
@@ -2911,12 +2956,15 @@ public class ViruzFFABotScript extends Script
 		if (targetingUs || (!this.dragForceAttack && alreadyEngaged)) {
 			landed = true;
 		} else {
-			if (!this.isPlayerOnScreen(target) && !this.rotateCameraToFace(target)) {
-				if (targetTile != null) {
+			if (!this.isPlayerOnScreen(target)) {
+				// Never rapidly rotate back-and-forth trying to find an off-screen target:
+				// perform one calm camera sweep, and only approach if the sweep hasn't revealed them.
+				this.panCameraForDragMode(target, targetTile);
+				if (this.dragCameraPanStep < 2 && targetTile != null) {
 					Rs2Walker.walkStep(targetTile, DRAG_APPROACH_DISTANCE);
 				}
 				this.dragLastAttackAtMs = now;
-				this.status = "Drag-Mode: approaching " + target.getName() + " to re-attack";
+				this.status = "Drag-Mode: panning camera for " + target.getName() + " to re-attack";
 				return;
 			}
 			this.dragLastAttackAtMs = now;
@@ -3233,6 +3281,8 @@ public class ViruzFFABotScript extends Script
 		this.dragForceAttack = false;
 		this.dragReturnStartedAtMs = 0L;
 		this.dragReturnTile = null;
+		this.dragCameraPanAtMs = 0L;
+		this.dragCameraPanStep = 0;
 		Rs2Walker.setTarget(null, "viruz: drag-mode reset");
 	}
 
@@ -3981,7 +4031,7 @@ public class ViruzFFABotScript extends Script
 					this.sleepWithFatigue(2000, 8000);
 				}
 			} else if (roll <= 365) {
-				this.walkAdjust();
+				this.idleAtSelectedArea();
 			} else if (roll <= 400) {
 				this.doubleTabCycle();
 			} else if (roll <= 455) {
@@ -4510,22 +4560,15 @@ public class ViruzFFABotScript extends Script
 		}
 	}
 
-	private void walkAdjust() {
-		this.status = "Adjusting position";
+	private void idleAtSelectedArea() {
 		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
-		if (local == null) return;
-		WorldPoint current = local.getWorldLocation();
-		if (current == null) return;
-		int dx = Rs2Random.between(-2, 2);
-		int dy = Rs2Random.between(-2, 2);
-		if (dx == 0 && dy == 0) dx = 1;
-		WorldPoint target = current.dx(dx).dy(dy);
-		Rs2Walker.walkTo(target, 1);
-		Global.sleep(Rs2Random.between(600, 1500));
-		if (Rs2Random.between(0, 100) < 50) {
-			Rs2Walker.walkTo(current, 1);
-			Global.sleep(Rs2Random.between(500, 1200));
+		WorldPoint current = local == null ? null : local.getWorldLocation();
+		if (this.currentArea != null && current != null && this.currentArea.contains(current)) {
+			this.status = "Waiting for targets at " + getAreaNameFor(this.currentArea);
+		} else {
+			this.status = "Waiting";
 		}
+		this.sleepWithFatigue(1200, 2800);
 	}
 
 	private void checkSpellbook() {
@@ -5217,6 +5260,202 @@ public class ViruzFFABotScript extends Script
 		this.log(this.status);
 		this.sleepWithFatigue(600, 1500);
 		Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+	}
+
+	private void startLobbyMultiDelay() {
+		if (!this.multiDelayEnabled || this.currentArea == null) {
+			return;
+		}
+		long duration = Rs2Random.between((int) MULTI_DELAY_MIN_MS, (int) MULTI_DELAY_MAX_MS);
+		this.lobbyMultiDelayUntilMs = System.currentTimeMillis() + duration;
+		this.forcedBreakPending = false;
+		this.nextAfkBreakTime = Math.max(this.nextAfkBreakTime,
+				this.lobbyMultiDelayUntilMs + Rs2Random.between(600000, 1200000));
+		this.sessionStartMs = System.currentTimeMillis();
+		this.status = "Multi-Delay: AFK at lobby after death";
+		this.log("Multi-Delay: idling at lobby for " + (duration / 60000L) + "m "
+				+ ((duration / 1000L) % 60L) + "s before returning to " + getAreaNameFor(this.currentArea));
+		sendDiscordEmbed("Multi-Delay: idling at lobby for " + (duration / 60000L) + " minutes after death");
+	}
+
+	private boolean handleLobbyMultiDelay(WorldPoint localTile) {
+		if (this.lobbyMultiDelayUntilMs <= 0L) {
+			return false;
+		}
+		if (!this.AT_LOBBY.contains(localTile)) {
+			this.lobbyMultiDelayUntilMs = 0L;
+			return false;
+		}
+		long remainingMs = this.lobbyMultiDelayUntilMs - System.currentTimeMillis();
+		if (remainingMs <= 0L) {
+			this.lobbyMultiDelayUntilMs = 0L;
+			this.status = "Multi-Delay finished, returning to " + getAreaNameFor(this.currentArea);
+			return false;
+		}
+		long remainingSeconds = (remainingMs + 999L) / 1000L;
+		this.status = "Multi-Delay: AFK at lobby (" + (remainingSeconds / 60L) + "m "
+				+ (remainingSeconds % 60L) + "s left)";
+		Global.sleep(Rs2Random.between(1000, 2000));
+		return true;
+	}
+
+	private boolean handleLowEnergyRefresh(Rs2PlayerModel localPlayer, WorldPoint localTile) {
+		final long now = System.currentTimeMillis();
+		if (this.energyRefreshPhase == EnergyRefreshPhase.NONE) {
+			if (this.currentArea == null || localTile == null) return false;
+			if (!this.IN_FFA.contains(localTile)) return false;
+			if (isPlayerInCombat(localPlayer) || this.dragPhase != DragPhase.NONE
+					|| this.safeZoneEscapeActive || this.lobbyMultiDelayUntilMs > 0L) return false;
+			int energy = Rs2Player.getRunEnergy();
+			if (energy >= LOW_RUN_ENERGY_PERCENT) return false;
+			this.energyRefreshPhase = EnergyRefreshPhase.EXIT_FFA;
+			this.energyRefreshStartedAtMs = now;
+			this.energyRefreshNextStepAtMs = 0L;
+			this.status = "Low run energy (" + energy + "%): exiting to lobby to refresh";
+			this.log(this.status);
+			sendDiscordEmbed("Low run energy (" + energy + "%): exiting to lobby to refresh");
+			return false;
+		}
+
+		if (now - this.energyRefreshStartedAtMs > ENERGY_REFRESH_TIMEOUT_MS) {
+			this.log("Energy refresh timed out - resuming FFA loop");
+			this.resetEnergyRefresh();
+			this.status = "Energy refresh timed out";
+			return false;
+		}
+
+		boolean atLobby = localTile != null && this.AT_LOBBY.contains(localTile);
+		boolean inFfa = localTile != null && this.IN_FFA.contains(localTile);
+		if (atLobby && this.energyRefreshPhase == EnergyRefreshPhase.EXIT_FFA) {
+			this.energyRefreshPhase = EnergyRefreshPhase.USE_POOL;
+			this.energyRefreshNextStepAtMs = 0L;
+		} else if (inFfa && this.energyRefreshPhase != EnergyRefreshPhase.EXIT_FFA) {
+			this.resetEnergyRefresh();
+			this.lastSelectedLocationWalkFinishedAtMs = now;
+			this.status = "Energy refreshed, back in " + getAreaNameFor(this.currentArea);
+			return false;
+		}
+
+		switch (this.energyRefreshPhase) {
+			case EXIT_FFA:
+				this.status = "Low energy: exiting FFA to lobby (run " + Rs2Player.getRunEnergy() + "%)";
+				if (now >= this.energyRefreshNextStepAtMs) {
+					this.exitFfaToLobby(localTile);
+					this.energyRefreshNextStepAtMs = now + Rs2Random.between(1200, 1800);
+				}
+				break;
+			case USE_POOL:
+				if (Rs2Player.getRunEnergy() >= ENERGY_REFRESH_MIN_PERCENT) {
+					this.energyRefreshPhase = EnergyRefreshPhase.ENTER_PORTAL;
+					this.energyRefreshNextStepAtMs = 0L;
+					break;
+				}
+				this.status = "Low energy: refreshing at Ferox pool (run " + Rs2Player.getRunEnergy() + "%)";
+				if (now >= this.energyRefreshNextStepAtMs) {
+					this.useFeroxPool();
+					this.energyRefreshNextStepAtMs = now + Rs2Random.between(1200, 1800);
+				}
+				break;
+			case WAIT_ENERGY:
+				this.status = "Low energy: recovering at lobby (run " + Rs2Player.getRunEnergy() + "%)";
+				if (Rs2Player.getRunEnergy() >= ENERGY_REFRESH_MIN_PERCENT
+						|| now - this.energyRefreshStartedAtMs > 90_000L) {
+					this.energyRefreshPhase = EnergyRefreshPhase.ENTER_PORTAL;
+					this.energyRefreshNextStepAtMs = 0L;
+				} else if (now >= this.energyRefreshNextStepAtMs) {
+					this.useFeroxPool();
+					this.energyRefreshNextStepAtMs = now + Rs2Random.between(1500, 2200);
+				} else {
+					Global.sleep(Rs2Random.between(500, 1000));
+				}
+				break;
+			case ENTER_PORTAL:
+				this.status = "Energy refreshed: returning to " + getAreaNameFor(this.currentArea);
+				if (atLobby) {
+					if (now >= this.energyRefreshNextStepAtMs) {
+						this.clickPortal();
+						this.energyRefreshNextStepAtMs = now + Rs2Random.between(3500, 5000);
+					}
+				} else {
+					this.resetEnergyRefresh();
+					return false;
+				}
+				break;
+			default:
+				return false;
+		}
+		return true;
+	}
+
+	private void resetEnergyRefresh() {
+		this.energyRefreshPhase = EnergyRefreshPhase.NONE;
+		this.energyRefreshStartedAtMs = 0L;
+		this.energyRefreshNextStepAtMs = 0L;
+	}
+
+	private void exitFfaToLobby(WorldPoint localTile) {
+		Rs2TileObjectModel exitPortal = Microbot.getRs2TileObjectCache().query()
+				.where(o -> o.getTileObjectType() == TileObjectType.GAME)
+				.where(o -> o.getId() == CLANWARS_FFAEXIT_OBJECT_ID)
+				.within(localTile, 14)
+				.firstOnClientThread();
+		if (exitPortal != null) {
+			WorldPoint portalTile = exitPortal.getWorldLocation();
+			if (localTile.distanceTo(portalTile) > 2) {
+				Rs2Walker.walkStep(portalTile, 1);
+				return;
+			}
+			String action = findObjectAction(exitPortal, "exit", "leave", "enter");
+			if (action != null && exitPortal.click(action)) {
+				return;
+			}
+		}
+		Rs2Walker.walkStep(FFA_EXIT_PORTAL_TILE, 1);
+	}
+
+	private void useFeroxPool() {
+		Rs2TileObjectModel pool = Microbot.getRs2TileObjectCache().query()
+				.where(o -> o.getTileObjectType() == TileObjectType.GAME)
+				.within(20)
+				.where(o -> {
+					WorldPoint t = o.getWorldLocation();
+					if (!this.FEROX_ENCLAVE.contains(t)) return false;
+					String name = tileObjectName(o);
+					return name != null && name.toLowerCase(Locale.ROOT).contains("pool");
+				})
+				.where(o -> findObjectAction(o, "use", "drink", "enter") != null)
+				.firstOnClientThread();
+		if (pool == null) {
+			this.energyRefreshPhase = EnergyRefreshPhase.WAIT_ENERGY;
+			this.log("Ferox pool not found - waiting for natural run energy recovery");
+			return;
+		}
+		Rs2PlayerModel local = Rs2Player.getLocalPlayer();
+		WorldPoint localTile = local == null ? null : local.getWorldLocation();
+		WorldPoint poolTile = pool.getWorldLocation();
+		if (localTile != null && localTile.distanceTo(poolTile) > 2) {
+			Rs2Walker.walkStep(poolTile, 1);
+			return;
+		}
+		String action = findObjectAction(pool, "use", "drink", "enter");
+		if (action != null) {
+			pool.click(action);
+		}
+	}
+
+	private static String findObjectAction(Rs2TileObjectModel obj, String... candidates) {
+		if (obj == null) return null;
+		ObjectComposition comp = obj.getObjectComposition();
+		if (comp == null || comp.getActions() == null) return null;
+		for (String candidate : candidates) {
+			String needle = candidate.toLowerCase(Locale.ROOT);
+			for (String action : comp.getActions()) {
+				if (action != null && action.toLowerCase(Locale.ROOT).contains(needle)) {
+					return action;
+				}
+			}
+		}
+		return null;
 	}
 
 	private void takeForcedBreak() {

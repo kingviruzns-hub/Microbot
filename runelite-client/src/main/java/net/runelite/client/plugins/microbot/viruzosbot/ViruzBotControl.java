@@ -238,6 +238,21 @@ public class ViruzBotControl extends Script {
             case "!restock":
                 if (isTargetUsername(arg)) handleRestock();
                 break;
+            case "!aichat":
+                handleAiChat(arg);
+                break;
+            case "!aiprompt":
+                handleAiPrompt(arg);
+                break;
+            case "!aikeywords":
+                handleAiKeywords(arg);
+                break;
+            case "!pm":
+                handlePm(arg);
+                break;
+            case "!clan":
+                handleClan(arg);
+                break;
             default:
                 sendEmbed("❓ Unknown Command",
                         "I don't recognize `" + cmd + "`.\nTry `!add`, `!del`, `!stats`, `!seen`, `!addbphat`, `!delbphat`, `!focus`, `!unfocus`, `!say`, `!farm`, `!stopfarm` or `!restock`.",
@@ -810,4 +825,79 @@ public class ViruzBotControl extends Script {
         DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("M/d/yyyy", Locale.US);
         return dateFmt.format(zdt) + " at " + time;
     }
+    private void handleAiChat(String arg) {
+        ViruzFFABotPlugin plugin = ViruzFFABotPlugin.getInstance();
+        if (plugin == null) {
+            sendEmbed("❌ Plugin Offline", "ViruzFFABot plugin is not running.", COLOR_ERROR);
+            return;
+        }
+
+        String mode = arg.toLowerCase(Locale.ROOT).trim();
+        if ("on".equals(mode) || "enable".equals(mode) || "true".equals(mode)) {
+            plugin.setAiChatEnabled(true);
+            sendEmbed("🤖 AI Chat Enabled", "Groq AI auto-responder is now **ON**.", COLOR_SUCCESS);
+        } else if ("off".equals(mode) || "disable".equals(mode) || "false".equals(mode)) {
+            plugin.setAiChatEnabled(false);
+            sendEmbed("🛑 AI Chat Disabled", "Groq AI auto-responder is now **OFF**.", COLOR_INFO);
+        } else {
+            sendEmbed("🤖 AI Chat Status", plugin.getAiStatusSummary(), COLOR_INFO);
+        }
+    }
+
+    private void handleAiPrompt(String newPrompt) {
+        ViruzFFABotPlugin plugin = ViruzFFABotPlugin.getInstance();
+        if (plugin == null) {
+            sendEmbed("❌ Plugin Offline", "ViruzFFABot plugin is not running.", COLOR_ERROR);
+            return;
+        }
+        if (newPrompt.isEmpty()) {
+            sendEmbed("⚠️ Missing Prompt", "Usage: `!aiprompt Act annoyed because someone crashed your spot`", COLOR_ERROR);
+            return;
+        }
+        plugin.setSystemPrompt(newPrompt);
+        sendEmbed("🧠 AI Persona Updated", "New prompt:\n```" + newPrompt + "```", COLOR_SUCCESS);
+    }
+
+    private void handleAiKeywords(String keywordsCsv) {
+        ViruzFFABotPlugin plugin = ViruzFFABotPlugin.getInstance();
+        if (plugin == null) {
+            sendEmbed("❌ Plugin Offline", "ViruzFFABot plugin is not running.", COLOR_ERROR);
+            return;
+        }
+        if (keywordsCsv.isEmpty()) {
+            sendEmbed("⚠️ Missing Keywords", "Usage: `!aikeywords bot,macro,gz,gl,hello`", COLOR_ERROR);
+            return;
+        }
+        plugin.setTriggerKeywords(keywordsCsv);
+        sendEmbed("🔑 AI Keywords Updated", "Trigger keywords set to:\n`" + keywordsCsv + "`", COLOR_SUCCESS);
+    }
+
+    private void handlePm(String message) {
+        ViruzFFABotPlugin plugin = ViruzFFABotPlugin.getInstance();
+        if (plugin == null || message.isEmpty()) {
+            sendEmbed("⚠️ Invalid PM", "Usage: `!pm message-here`", COLOR_ERROR);
+            return;
+        }
+        plugin.sendInGameMessage(ViruzFFABotPlugin.ReplyChannel.PRIVATE, message);
+        sendEmbed("💬 Sent In-Game PM", "Replied via Tab-PM: `" + message + "`", COLOR_SUCCESS);
+    }
+
+    private void handleClan(String message) {
+        ViruzFFABotPlugin plugin = ViruzFFABotPlugin.getInstance();
+        if (plugin == null || message.isEmpty()) {
+            sendEmbed("⚠️ Invalid Clan Chat", "Usage: `!clan message-here`", COLOR_ERROR);
+            return;
+        }
+        plugin.sendInGameMessage(ViruzFFABotPlugin.ReplyChannel.CLAN, message);
+        sendEmbed("🛡️ Sent Clan Message", "Sent to Clan/FC: `" + message + "`", COLOR_SUCCESS);
+    }
+
+    public void notifyAiReplySent(String channel, String sender, String incomingMsg, String aiReply) {
+        String desc = String.format(
+                "**Channel:** `%s`\n**Player:** `%s`\n**Heard:** ```%s```\n**Replied:** ```%s```",
+                channel, sender, incomingMsg, aiReply
+        );
+        sendEmbed("🤖 AI Replied In-Game", desc, COLOR_INFO);
+    }
+
 }

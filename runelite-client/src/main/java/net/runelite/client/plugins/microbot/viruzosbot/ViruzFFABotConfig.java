@@ -5,10 +5,11 @@ import net.runelite.client.config.ConfigButton;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
+import net.runelite.client.config.Range;
 
 @ConfigGroup(ViruzFFABotConfig.configGroup)
 public interface ViruzFFABotConfig extends Config {
-    String configGroup = "viruz-ffa-bot";
+    String configGroup = "viruzosbot";
 
     @ConfigSection(name = "Bot Toggles", description = "Enable/disable bot features", position = 0)
     String toggles = "toggles";
@@ -72,6 +73,9 @@ public interface ViruzFFABotConfig extends Config {
     @ConfigItem(keyName = "hideHud", name = "Toggle HUD", description = "Hide/unhide the HUD overlay", position = 12, section = toggles)
     default boolean hideHud() { return false; }
 
+    @ConfigItem(keyName = "multiDelay", name = "Multi-Delay", description = "When killed and respawned at the lobby, AFK/idle for 5-10 minutes before returning to the selected location", position = 13, section = toggles)
+    default boolean multiDelay() { return false; }
+
     @ConfigSection(name = "Location", description = "Combat area selection", position = 1)
     String locationSection = "locationSection";
 
@@ -100,4 +104,132 @@ public interface ViruzFFABotConfig extends Config {
     @SuppressWarnings("unused")
     @ConfigItem(keyName = "reloadNsList", name = "Reload nslist", description = "Reload targets from nslist.txt", position = 1, section = actions)
     default ConfigButton reloadNsList() { return new ConfigButton(); }
+
+    @ConfigSection(name = "AI Chat", description = "Groq-powered in-game chat responder", position = 4)
+    String aiChat = "aiChat";
+
+    @ConfigItem(
+        keyName = "enableAiChat",
+        name = "Enable AI Chat Responder",
+        description = "Master toggle for AI in-game chat replies",
+        position = 0,
+        section = aiChat
+    )
+    default boolean enableAiChat() {
+        return false;
+    }
+
+    @ConfigItem(
+        keyName = "groqApiKey",
+        name = "Groq API Key",
+        description = "Your free Groq API key (starts with gsk_)",
+        secret = true,
+        position = 1,
+        section = aiChat
+    )
+    default String groqApiKey() {
+        return "";
+    }
+
+    @ConfigItem(
+        keyName = "replyPublicChat",
+        name = "Reply to Public Chat",
+        description = "Respond to nearby public chat messages",
+        position = 2,
+        section = aiChat
+    )
+    default boolean replyPublicChat() {
+        return true;
+    }
+
+    @ConfigItem(
+        keyName = "replyPrivateChat",
+        name = "Reply to Private Messages",
+        description = "Respond to incoming PMs via Tab-reply",
+        position = 3,
+        section = aiChat
+    )
+    default boolean replyPrivateChat() {
+        return true;
+    }
+
+    @ConfigItem(
+        keyName = "replyClanChat",
+        name = "Reply to Clan / Friends Chat",
+        description = "Respond to Clan Chat and Friends Chat using / prefix",
+        position = 4,
+        section = aiChat
+    )
+    default boolean replyClanChat() {
+        return false;
+    }
+
+    @ConfigItem(
+        keyName = "onlyOnMentionOrKeyword",
+        name = "Only Reply on RSN / Keyword",
+        description = "In Public/Clan chat, only reply if your RSN or a trigger keyword is mentioned (PMs always trigger)",
+        position = 5,
+        section = aiChat
+    )
+    default boolean onlyOnMentionOrKeyword() {
+        return true;
+    }
+
+    @ConfigItem(
+        keyName = "triggerKeywords",
+        name = "Trigger Keywords (CSV)",
+        description = "Comma-separated trigger words (e.g. bot, macro, gz, gl, hello, ?). RSN is checked automatically.",
+        position = 6,
+        section = aiChat
+    )
+    default String triggerKeywords() {
+        return "bot,macro,botting,report,afk,hello,hi,sup,yo,gz,gl,nice,how long,level,kc";
+    }
+
+    @ConfigItem(
+        keyName = "systemPrompt",
+        name = "Bot Persona",
+        description = "Instructions for how the AI should act in-game",
+        position = 7,
+        section = aiChat
+    )
+    default String systemPrompt() {
+        return "You are a chill Old School RuneScape player grinding in-game. Keep replies super short (under 65 characters), casual, lowercase, and use OSRS slang like gz, gl, ty, lol, rng, mb. Never admit to being an AI or bot.";
+    }
+
+    @Range(min = 3, max = 300)
+    @ConfigItem(
+        keyName = "cooldownSeconds",
+        name = "Reply Cooldown (sec)",
+        description = "Minimum seconds between AI replies",
+        position = 8,
+        section = aiChat
+    )
+    default int cooldownSeconds() {
+        return 12;
+    }
+
+    @Range(min = 500, max = 10000)
+    @ConfigItem(
+        keyName = "minDelayMs",
+        name = "Min Reaction Delay (ms)",
+        description = "Minimum simulated reading/reaction delay before typing",
+        position = 9,
+        section = aiChat
+    )
+    default int minDelayMs() {
+        return 1500;
+    }
+
+    @Range(min = 1000, max = 15000)
+    @ConfigItem(
+        keyName = "maxDelayMs",
+        name = "Max Reaction Delay (ms)",
+        description = "Maximum simulated reading/reaction delay before typing",
+        position = 10,
+        section = aiChat
+    )
+    default int maxDelayMs() {
+        return 4000;
+    }
 }
