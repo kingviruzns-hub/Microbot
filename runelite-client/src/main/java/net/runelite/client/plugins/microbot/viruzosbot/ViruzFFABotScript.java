@@ -1128,9 +1128,11 @@ public class ViruzFFABotScript extends Script
 					+ "+, otherwise total level above "
 					+ SELF_SUFFICIENT_TOTAL_LEVEL_THRESHOLD
 					+ ") - running self-sufficient startup before the FFA loop");
-			SelfSufficientStartup.TrainingStyle trainingStyle = StartupTrainingStylePrompt.ask();
+			SelfSufficientStartup.TrainingStyle trainingStyle = ThreadLocalRandom.current().nextInt(100) < 65
+					? SelfSufficientStartup.TrainingStyle.RANGED
+					: SelfSufficientStartup.TrainingStyle.MAGE;
 			this.selfSufficientStartup.setTrainingStyle(trainingStyle);
-			this.log("Self-sufficient startup training style selected: " + trainingStyle);
+			this.log("Self-sufficient startup training style randomly selected: " + trainingStyle + " (65% range / 35% mage)");
 			this.selfSufficientStartup.reset();
 			this.selfSufficientStartup.detectAndSetPhase();
 		}

@@ -454,14 +454,19 @@ public class SelfSufficientStartup {
             required += gearPrice(name);
         }
         if (isRanged()) {
-            if (!usesMithrilArrowsOnly())
-                required += Math.max(0, IRON_ARROW_TARGET - ironArrows()) * IRON_ARROW_BUY_PRICE;
+            if (!usesMithrilArrowsOnly()) {
+                int ironHeld = ironArrows() + (Rs2Bank.isOpen() ? Rs2Bank.count(IRON_ARROW_ID) : 0);
+                required += Math.max(0, IRON_ARROW_TARGET - ironHeld) * IRON_ARROW_BUY_PRICE;
+            }
             int mithrilHeld = mithrilArrows() + (Rs2Bank.isOpen() ? Rs2Bank.count(MITHRIL_ARROW_ID) : 0);
             required += Math.max(0, mithrilArrowTarget() - mithrilHeld) * MITHRIL_ARROW_BUY_PRICE;
         } else {
-            required += Math.max(0, MIND_RUNE_TARGET - mindRunes()) * MIND_RUNE_BUY_PRICE;
-            if (!isMageClanWarsEndgame())
-                required += Math.max(0, WATER_RUNE_TARGET - waterRunes()) * WATER_RUNE_BUY_PRICE;
+            int mindHeld = mindRunes() + (Rs2Bank.isOpen() ? Rs2Bank.count(MIND_RUNE_ID) : 0);
+            required += Math.max(0, MIND_RUNE_TARGET - mindHeld) * MIND_RUNE_BUY_PRICE;
+            if (!isMageClanWarsEndgame()) {
+                int waterHeld = waterRunes() + (Rs2Bank.isOpen() ? Rs2Bank.count(WATER_RUNE_ID) : 0);
+                required += Math.max(0, WATER_RUNE_TARGET - waterHeld) * WATER_RUNE_BUY_PRICE;
+            }
         }
         return required + 500;
     }
@@ -1850,7 +1855,7 @@ public class SelfSufficientStartup {
                 total, value, required, bankUnnoted, bankNoted, invNoted,
                 this.restock && this.returnToClanWarsAfterRestock && !this.resumeTrainingAfterRestock);
 
-        if (this.farm || value < required) {
+        if (this.farm) {
             Rs2Bank.closeBank();
             Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
             this.talismanBatch++;
@@ -1859,11 +1864,30 @@ public class SelfSufficientStartup {
             this.pickupRetryCount = 0;
             this.lastGroundRefreshAt = 0L;
             this.phase = Phase.GO_TO_DUKE;
-            if (!this.farm) {
-                log.info("[SS] BANK_NOTE_BATCH: not enough talisman value yet ({} < {}), farming more", value, required);
-            } else {
-                log.info("[SS] BANK_NOTE_BATCH: farm mode - continuing talisman farming");
-            }
+            log.info("[SS] BANK_NOTE_BATCH: farm mode - continuing talisman farming");
+            return;
+        }
+
+        if (hasEnoughCoinsForStartup()) {
+            Rs2Bank.closeBank();
+            Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+            this.bankChecked = false;
+            this.phase = Phase.BANK_CHECK;
+            log.info("[SS] BANK_NOTE_BATCH: enough coins available ({} >= ~{}), skipping talisman sale and re-evaluating startup needs",
+                    totalCoinPurse(), requiredStartupCoins());
+            return;
+        }
+
+        if (value < required) {
+            Rs2Bank.closeBank();
+            Global.sleepUntil(() -> !Rs2Bank.isOpen(), 3000);
+            this.talismanBatch++;
+            this.groundDropCount = 0;
+            this.dropsSinceLastRefresh = 0;
+            this.pickupRetryCount = 0;
+            this.lastGroundRefreshAt = 0L;
+            this.phase = Phase.GO_TO_DUKE;
+            log.info("[SS] BANK_NOTE_BATCH: not enough talisman value yet ({} < {}), farming more", value, required);
             return;
         }
 
@@ -1969,22 +1993,18 @@ public class SelfSufficientStartup {
             return;
         }
 
-        int required = estimatedRequiredStartupCoins();
+        int required = requiredStartupCoins();
         if (coins() < required && !this.restock) {
-            log.info("[SS] SELL_TALISMANS: coins {} below required ~{} - farming more talismans", coins(), required);
+            log.info("[SS] SELL_TALISMANS: inv coins {} below required ~{} - banking to re-evaluate total funds/gear", coins(), required);
             Rs2GrandExchange.closeExchange();
             Global.sleepUntil(() -> !Rs2GrandExchange.isOpen(), 3000);
-            this.talismanBatch = 1;
-            this.batchesThisRun = TALISMAN_BATCHES;
-            this.groundDropCount = 0;
-            this.dropsSinceLastRefresh = 0;
-            this.pickupRetryCount = 0;
-            this.phase = Phase.GO_TO_DUKE;
+            this.bankChecked = false;
+            this.phase = Phase.BANK_CHECK;
             return;
         }
 
         this.phase = (this.restock && allGearOwnedOrEquipped()) ? Phase.BUY_RUNES : Phase.BUY_GEAR;
-        log.info("[SS] SELL_TALISMANS complete ({} coins), moving to {}", coins(), this.phase);
+        log.info("[SS] SELL_TALISMANS complete ({} coins inv, {} total), moving to {}", coins(), totalCoinPurse(), this.phase);
     }
 
     private int talismanOffersSoldQuantity() {
