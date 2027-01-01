@@ -182,18 +182,6 @@ public class SessionTracker {
         return minutes > 0 ? totalAttacks / minutes : 0;
     }
 
-    public long getSessionElapsedMs() {
-        return Math.max(0L, System.currentTimeMillis() - sessionStartMs);
-    }
-
-    public long getCombatTimeMs() {
-        long total = totalCombatTimeMs;
-        if (inCombat) {
-            total += Math.max(0L, System.currentTimeMillis() - combatSessionStartMs);
-        }
-        return total;
-    }
-
     public int getRecommendedScanInterval(double fatigueFactor) {
         double base = 4000;
         double apm = getAttacksPerMinute();

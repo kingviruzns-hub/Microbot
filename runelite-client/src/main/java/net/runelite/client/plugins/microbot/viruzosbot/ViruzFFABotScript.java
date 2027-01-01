@@ -1484,12 +1484,12 @@ public class ViruzFFABotScript extends Script
 			if (this.forcedBreakPending) {
 				this.forcedBreakPending = false;
 				this.takeForcedBreak();
-			} else if (this.lobbyMultiDelayUntilMs > 0L) {
-				// Multi-delay is active; handleLobbyMultiDelay() will wait it out.
-			} else if (System.currentTimeMillis() >= this.nextAfkBreakTime) {
-				this.handleAfkBreak();
-			} else {
-				this.clickPortal();
+			} else if (this.lobbyMultiDelayUntilMs <= 0L) {
+				if (System.currentTimeMillis() >= this.nextAfkBreakTime) {
+					this.handleAfkBreak();
+				} else {
+					this.clickPortal();
+				}
 			}
 		} else if (this.SAFE_ZONE.contains(tile)) {
 			this.handleSafeZoneEscape(localPlayer);

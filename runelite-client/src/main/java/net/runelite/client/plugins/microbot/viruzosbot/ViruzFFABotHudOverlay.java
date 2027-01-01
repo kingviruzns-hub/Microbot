@@ -316,7 +316,7 @@ public class ViruzFFABotHudOverlay extends Overlay
 		if (image != null)
 		{
 			g.setComposite(IMAGE_ALPHA);
-			g.drawImage(cover(image, PANEL_WIDTH, PANEL_HEIGHT), 0, 0, null);
+			g.drawImage(cover(image), 0, 0, null);
 			g.setComposite(AlphaComposite.SrcOver);
 		}
 		g.setColor(TINT);
@@ -364,7 +364,7 @@ public class ViruzFFABotHudOverlay extends Overlay
 
 	private void drawStatusTab(Graphics2D g)
 	{
-		drawTitle(g, 56);
+		drawTitle(g);
 
 		final String status = script.status != null ? script.status : "";
 		final Color statusColor = statusColor(status);
@@ -511,7 +511,7 @@ public class ViruzFFABotHudOverlay extends Overlay
 
 	private void drawPlayersTab(Graphics2D g)
 	{
-		drawTitle(g, 56);
+		drawTitle(g);
 
 		final long now = System.currentTimeMillis();
 		if (now >= nextNearbyRefreshMs)
@@ -635,17 +635,17 @@ public class ViruzFFABotHudOverlay extends Overlay
 				bounds.y + (bounds.height - fm.getHeight()) / 2 + fm.getAscent());
 	}
 
-	private void drawTitle(Graphics2D g, int baseline)
+	private void drawTitle(Graphics2D g)
 	{
 		g.setFont(FONT_TITLE);
 		g.setColor(ACCENT);
-		g.drawString("BluePhatsBot", PAD, baseline);
+		g.drawString("BluePhatsBot", PAD, 56);
 
 		g.setFont(FONT_SMALL);
 		g.setColor(DIM);
 		FontMetrics fm = g.getFontMetrics();
 		String version = "v" + ViruzFFABotScript.VERSION;
-		g.drawString(version, PANEL_WIDTH - PAD - fm.stringWidth(version), baseline);
+		g.drawString(version, PANEL_WIDTH - PAD - fm.stringWidth(version), 56);
 	}
 
 	private static void divider(Graphics2D g, int y)
@@ -815,24 +815,24 @@ public class ViruzFFABotHudOverlay extends Overlay
 		return bg;
 	}
 
-	private BufferedImage cover(BufferedImage source, int width, int height)
+	private BufferedImage cover(BufferedImage source)
 	{
-		if (bgScaled != null && bgW == width && bgH == height)
+		if (bgScaled != null && bgW == ViruzFFABotHudOverlay.PANEL_WIDTH && bgH == ViruzFFABotHudOverlay.PANEL_HEIGHT)
 		{
 			return bgScaled;
 		}
-		double scale = Math.max((double) width / source.getWidth(), (double) height / source.getHeight());
+		double scale = Math.max((double) ViruzFFABotHudOverlay.PANEL_WIDTH / source.getWidth(), (double) ViruzFFABotHudOverlay.PANEL_HEIGHT / source.getHeight());
 		int scaledWidth = (int) Math.ceil(source.getWidth() * scale);
 		int scaledHeight = (int) Math.ceil(source.getHeight() * scale);
-		BufferedImage out = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+		BufferedImage out = new BufferedImage(ViruzFFABotHudOverlay.PANEL_WIDTH, ViruzFFABotHudOverlay.PANEL_HEIGHT, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = out.createGraphics();
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-		g.drawImage(source, (width - scaledWidth) / 2, (height - scaledHeight) / 2,
+		g.drawImage(source, (ViruzFFABotHudOverlay.PANEL_WIDTH - scaledWidth) / 2, (ViruzFFABotHudOverlay.PANEL_HEIGHT - scaledHeight) / 2,
 				scaledWidth, scaledHeight, null);
 		g.dispose();
 		bgScaled = out;
-		bgW = width;
-		bgH = height;
+		bgW = ViruzFFABotHudOverlay.PANEL_WIDTH;
+		bgH = ViruzFFABotHudOverlay.PANEL_HEIGHT;
 		return out;
 	}
 

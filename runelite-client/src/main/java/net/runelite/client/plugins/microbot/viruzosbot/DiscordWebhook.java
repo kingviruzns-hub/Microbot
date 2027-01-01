@@ -17,10 +17,6 @@ public class DiscordWebhook {
     private DiscordWebhook() {
     }
 
-    public static void sendMessage(String message) {
-        sendPayload("{\"content\": \"" + message + "\"}");
-    }
-
     public static void sendEmbed(String accountName, String version, String status, String runtime, String event) {
         String ESC = "\\u001b";
         String RESET = ESC + "[0m";

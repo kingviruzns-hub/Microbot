@@ -250,13 +250,6 @@ public class AIAssistant {
         return delay;
     }
 
-    public boolean shouldMakeHumanMistake(double fatigueFactor, long lastMistakeAt, long mistakeCooldown) {
-        long now = System.currentTimeMillis();
-        if (now - lastMistakeAt < mistakeCooldown) return false;
-        double chance = 0.01 + fatigueFactor * 0.003;
-        return ThreadLocalRandom.current().nextDouble() < chance;
-    }
-
     public String[] generateWeaponList(Player p) {
         if (p == null) return new String[0];
         List<String> gear = new ArrayList<>();

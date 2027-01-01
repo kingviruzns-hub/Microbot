@@ -210,9 +210,6 @@ public class PlayerStats {
         }
     }
 
-    public synchronized long getXpEarned() {
-        return totalXpEarned;
-    }
 
     public String getRuntimeString() {
         long now = System.currentTimeMillis();
