@@ -48,6 +48,7 @@ public class GroqChatResponder {
 
     public void generateReplyAsync(
             String apiKey,
+            String model,
             String systemPrompt,
             String channelTag,
             String sender,
@@ -66,8 +67,10 @@ public class GroqChatResponder {
             contextSnapshot = String.join("\n", recentChatHistory);
         }
 
+        String modelToUse = (model == null || model.trim().isEmpty()) ? MODEL : model.trim();
+
         JsonObject payload = new JsonObject();
-        payload.addProperty("model", MODEL);
+        payload.addProperty("model", modelToUse);
         payload.addProperty("max_tokens", 45);
         payload.addProperty("temperature", 0.75);
 
@@ -108,13 +111,16 @@ public class GroqChatResponder {
             @Override
             public void onResponse(@NotNull Call call, @NotNull Response response) {
                 try (ResponseBody responseBody = response.body()) {
-                    if (!response.isSuccessful() || responseBody == null) {
-                        log.warn("Groq API error HTTP {}", response.code());
+                    String rawJson = responseBody != null ? responseBody.string() : "";
+                    if (!response.isSuccessful()) {
+                        log.warn("Groq API error HTTP {}: {}", response.code(), rawJson);
                         onFailureOrEmpty.run();
                         return;
                     }
-
-                    String rawJson = responseBody.string();
+                    if (rawJson.isEmpty()) {
+                        onFailureOrEmpty.run();
+                        return;
+                    }
                     JsonObject root = new JsonParser().parse(rawJson).getAsJsonObject();
                     JsonArray choices = root.getAsJsonArray("choices");
                     if (choices != null && choices.size() > 0) {

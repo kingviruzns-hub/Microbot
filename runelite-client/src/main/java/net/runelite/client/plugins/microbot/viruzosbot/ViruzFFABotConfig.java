@@ -132,6 +132,17 @@ public interface ViruzFFABotConfig extends Config {
     }
 
     @ConfigItem(
+        keyName = "groqModel",
+        name = "Groq Model",
+        description = "Groq chat model ID (e.g. llama-3.1-8b-instant, llama-3.3-70b-versatile). If you get HTTP 404, the model name may be decommissioned.",
+        position = 11,
+        section = aiChat
+    )
+    default String groqModel() {
+        return "llama-3.1-8b-instant";
+    }
+
+    @ConfigItem(
         keyName = "replyPublicChat",
         name = "Reply to Public Chat",
         description = "Respond to nearby public chat messages",

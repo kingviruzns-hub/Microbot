@@ -1469,16 +1469,23 @@ public class ViruzFFABotScript extends Script
 				}
 			}
 		} else if (this.AT_LOBBY.contains(tile)) {
-			if (wasInFfaArea && lastInCombatMs > 0) {
-				sessionTracker.recordDeath();
+			if (wasInFfaArea && this.energyRefreshPhase == EnergyRefreshPhase.NONE) {
+				if (lastInCombatMs > 0) {
+					sessionTracker.recordDeath();
+				}
 				wasInFfaArea = false;
 				lastInCombatMs = 0L;
 				this.equipMithrilArrowsFromInventoryIfPresent();
 				this.startLobbyMultiDelay();
+			} else if (wasInFfaArea) {
+				wasInFfaArea = false;
+				lastInCombatMs = 0L;
 			}
 			if (this.forcedBreakPending) {
 				this.forcedBreakPending = false;
 				this.takeForcedBreak();
+			} else if (this.lobbyMultiDelayUntilMs > 0L) {
+				// Multi-delay is active; handleLobbyMultiDelay() will wait it out.
 			} else if (System.currentTimeMillis() >= this.nextAfkBreakTime) {
 				this.handleAfkBreak();
 			} else {

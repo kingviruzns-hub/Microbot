@@ -196,6 +196,7 @@ public class ViruzFFABotPlugin extends Plugin {
         int maxChars = (channel == ReplyChannel.CLAN) ? 75 : 78;
         groqResponder.generateReplyAsync(
                 config.groqApiKey(),
+                config.groqModel(),
                 config.systemPrompt(),
                 channel.name(),
                 senderName,
