@@ -1218,7 +1218,7 @@ public class SelfSufficientStartup {
 
     public List<String> missingGearNames() {
         List<String> missing = missingEquippedGearNames();
-        if (isRanged()) {
+        if (isRanged() && trainNeeded()) {
             if (usesMithrilArrowsOnly() && hasMithrilArrows()) {
                 if (!Rs2Equipment.isWearing(MITHRIL_ARROW_ID))
                     missing.add(MITHRIL_ARROW_NAME);
@@ -1293,10 +1293,8 @@ public class SelfSufficientStartup {
             if (!canEquipLevelForName(name)) {
                 continue;
             }
-            if (isRanged() && isBowName(name) && id != wantBowId()) {
-                // Never withdraw lower-level bows when a better or preferred bow is available.
-                continue;
-            }
+            // For ranged startup/training, keep all bows available in inventory.
+            // (No bow-skip here: withdrawing every bow avoids a bank trip on level-up.)
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id) || Rs2Inventory.hasItem(name)) {
                 continue;
             }
@@ -1328,10 +1326,9 @@ public class SelfSufficientStartup {
         }
 
         if (isRanged()) {
+            // Withdraw both arrow stacks for ranged training/endgame prep.
+            withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
             withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, mithrilArrowTarget());
-            if (!usesMithrilArrowsOnly() || mithrilArrows() <= 0) {
-                withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
-            }
         }
     }
 
@@ -1536,8 +1533,16 @@ public class SelfSufficientStartup {
     private String currentHeadGearName() {
         if (shouldUseBluePartyhat())
             return BLUE_PARTYHAT_NAME;
-        if (isRanged())
-            return wantsCoif() ? COIF_NAME : LEATHER_COWL_NAME;
+        if (isRanged()) {
+            if (wantsCoif()) {
+                if (hasGearAnywhere(COIF_NAME, COIF_ID))
+                    return COIF_NAME;
+                if (hasGearAnywhere(LEATHER_COWL_NAME, LEATHER_COWL_ID))
+                    return LEATHER_COWL_NAME;
+                return COIF_NAME;
+            }
+            return LEATHER_COWL_NAME;
+        }
         return MAGE_HEAD_NAME;
     }
 
@@ -1777,7 +1782,8 @@ public class SelfSufficientStartup {
             if (Rs2Equipment.isWearing(id) || Rs2Inventory.hasItem(id))
                 continue;
             if (isBowName(name)) {
-                if (!keepRangedUpgradeBows && id != wantBowId())
+                // Ranged training keeps every bow in inventory so level-ups can equip the next bow without banking.
+                if (!isRanged() && !keepRangedUpgradeBows && id != wantBowId())
                     continue;
             } else if (isRanged()) {
                 if (name.equals("Studded body") && (bankAdamantChainbody || bankRuneChainbody || !canEquipLevelForName("Studded body"))) continue;
@@ -1811,8 +1817,8 @@ public class SelfSufficientStartup {
         }
 
         if (isRanged()) {
-            if (!usesMithrilArrowsOnly() || !hasMithrilArrows())
-                withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
+            // Keep both arrow types in inventory during ranged training so no bank trip is needed when bow tier changes.
+            withdrawSupplyFromBank(IRON_ARROW_ID, IRON_ARROW_NAME, IRON_ARROW_TARGET);
             withdrawSupplyFromBank(MITHRIL_ARROW_ID, MITHRIL_ARROW_NAME, mithrilArrowTarget());
         } else {
             withdrawSupplyFromBank(MIND_RUNE_ID, MIND_RUNE_NAME, MIND_RUNE_TARGET);
@@ -2833,13 +2839,32 @@ public class SelfSufficientStartup {
         }
         if (isRanged() && !hasTrainingSupplies()) {
             boolean backToClanWars = returnToClanWars || isAtClanWarsArea();
-            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking {}", backToClanWars ? "then returning to Clan Wars" : "for training");
-            beginRestock(!backToClanWars);
+            if (trainNeeded() && !backToClanWars) {
+                log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking for training");
+                beginRestock(true);
+                return;
+            }
+            if (!trainNeeded()) {
+                log.warn("[SS] EQUIP_GEAR complete, no arrows left but ranged training is done - continuing to Clan Wars");
+                this.clanWarsTeleportTries = 0;
+                this.lobbyWalkTries = 0;
+                this.phase = Phase.TELEPORT_CLAN_WARS;
+                return;
+            }
+            log.info("[SS] EQUIP_GEAR complete, out of arrows - restocking then returning to Clan Wars");
+            beginRestock(false);
             return;
         }
         if (!isRanged() && !hasTrainingSupplies()) {
-            log.info("[SS] EQUIP_GEAR complete, out of runes - restocking for training");
-            beginRestock(true);
+            if (trainNeeded()) {
+                log.info("[SS] EQUIP_GEAR complete, out of runes - restocking for training");
+                beginRestock(true);
+                return;
+            }
+            log.warn("[SS] EQUIP_GEAR complete, no runes left but mage training is done - continuing to Clan Wars");
+            this.clanWarsTeleportTries = 0;
+            this.lobbyWalkTries = 0;
+            this.phase = Phase.TELEPORT_CLAN_WARS;
             return;
         }
         if ((!wasRestock || resumeTraining) && trainNeeded()) {
@@ -2957,7 +2982,9 @@ public class SelfSufficientStartup {
     }
 
     private boolean clanWarsLoadoutReady() {
-        return allGearEquipped() && hasTrainingSupplies();
+        // After training is complete, missing combat supplies should not block teleporting to Clan Wars.
+        // The FFA/restock flow handles post-training ammo separately.
+        return allGearEquipped() && (!trainNeeded() || hasTrainingSupplies());
     }
 
     private boolean prepareClanWarsLoadout() {
